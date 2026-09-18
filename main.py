@@ -28,13 +28,20 @@ def main():
     resolution_w = 1500
     logical_size = (resolution_w, math.ceil(resolution_w * aspect_ratio))
     native_size = (info.current_w, info.current_h)
-
-    os.environ["SDL_VIDEO_WINDOW_POS"] = "0,0"
-    flags = pygame.OPENGL | pygame.DOUBLEBUF | pygame.FULLSCREEN | pygame.NOFRAME
+    flags = pygame.OPENGL | pygame.DOUBLEBUF
+    if config.DEV_MODE:
+        os.environ["SDL_VIDEO_WINDOW_POS"] = "0,1"
+    else:
+        os.environ["SDL_VIDEO_WINDOW_POS"] = "0,0"
+        flags |= pygame.NOFRAME
 
     pygame.display.set_mode(native_size, pygame.HIDDEN | flags)
 
-    game = Game(pygame.Surface(logical_size), fps=100, full_world=False, loading_screen=loading_screen, dev_mode=config.DEV_MODE)
+    # Game only ever reads .get_size() off what's passed to set_window (see
+    # Game.set_window) -- never blits onto it -- so a plain off-screen
+    # Surface at logical_size is all it needs; the game never has to know
+    # its rendered output ends up upscaled onto a differently-sized window
+    game = Game(pygame.Surface(logical_size), fps=100, full_world=True, loading_screen=loading_screen, dev_mode=config.DEV_MODE)
 
     did_user_quit_during_loading = False
 
