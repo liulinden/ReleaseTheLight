@@ -80,7 +80,7 @@ class LoadingScreen:
 
         pygame.init()
 
-        window = pygame.display.set_mode((0, 0))
+        window = pygame.display.set_mode((0, 0), pygame.NOFRAME | pygame.FULLSCREEN)
 
         pygame.display.set_caption(config.WINDOW_NAME)
         pygame.display.set_icon(pygame.image.load(config.WINDOW_ICON_PATH))
