@@ -1,5 +1,6 @@
 <p align="center">
   <img src="assets/banner.png" alt="Release the Light" width="100%">
+  <img src="assets/screenshot1.png" alt="Release the Light" width="100%">
 </p>
 
 # Release the Light
