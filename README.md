@@ -1,5 +1,6 @@
 <p align="center">
-  <img src="assets/banner.png" alt="Release the Light banner" width="56.7%"><img src="assets/screenshot1.png" alt="Release the Light gameplay screenshot" width="43.3%">
+  <img src="assets/banner.png" alt="Release the Light banner" width="56%">
+  <img src="assets/screenshot1.png" alt="Release the Light gameplay screenshot" width="43">
 </p>
 
 # Release the Light
