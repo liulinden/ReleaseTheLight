@@ -1,3 +1,11 @@
+"""Chunked, procedurally generated cave terrain.
+
+The world is split into square chunks that are streamed in and built on a
+background thread. Terrain starts solid and is carved by air pockets
+(caves, explosions, the player's laser); chunks also hold nests, cells,
+elements and structures, and the `Terrain` class draws and collides all of it.
+"""
+
 import math
 import random
 import threading
@@ -5,14 +13,14 @@ import time
 
 import pygame
 
-import scripts.nest as nest
-import scripts.particles as particles
+import scripts.entities.nest as nest
+import scripts.rendering.particles as particles
 from config import CHUNK_SIZE
-from scripts.structures.checkpoint import Checkpoint
-from scripts.cells import Cell, validate_cell_coords
-from scripts.global_assets import get_asset
-from scripts.UI.interaction_display import InteractionDisplayManager
-from scripts.util import dist, poisson_count
+from scripts.core.global_assets import get_asset
+from scripts.core.util import dist, poisson_count
+from scripts.environment.cells import Cell, validate_cell_coords
+from scripts.environment.structures.checkpoint import Checkpoint
+from scripts.ui.interaction_display import InteractionDisplayManager
 
 # ------------------------------------------------------------------
 # Architecture overview
@@ -178,6 +186,29 @@ BIOME_RULES = {
             "spikes_per_chunk": 1,
             "vines_per_chunk": 10,
         },
+        # scripts/environment/foreground_elements.py -- decorative screen-edge
+        # silhouettes, not tied to any actual world location, but their
+        # available variants/sizes/orientations are still a per-biome
+        # visual-style choice, same as everything else here. Each kind has
+        # one fixed world-space size (a fixed size is what makes
+        # foreground_elements.py's spawn-time eligibility checking
+        # well-defined, see its _spawn_one) and the orientation state(s)
+        # it's allowed to spawn in -- vines only ever read as hanging from
+        # above, so state="top" only; spikes work rooted in a floor or
+        # hanging from a ceiling, so both.
+        "foreground_elements": {
+            "kinds": (
+                {"variant": "spike_1", "size": 520, "states": ("top", "bottom")},
+                {"variant": "spike_2", "size": 400, "states": ("top", "bottom")},
+                {"variant": "spike_3", "size": 540, "states": ("top", "bottom")},
+                {"variant": "spike_4", "size": 380, "states": ("top", "bottom")},
+                {"variant": "vine_1", "size": 500, "states": ("top",)},
+                {"variant": "vine_2", "size": 480, "states": ("top",)},
+                {"variant": "vine_3", "size": 520, "states": ("top",)},
+                {"variant": "vine_4", "size": 460, "states": ("top",)},
+                {"variant": "vine_5", "size": 600, "states": ("top",)},
+            ),
+        },
     },
 }
 
@@ -199,6 +230,7 @@ vignette_img = None
 
 
 def init():
+    """Load and pre-scale terrain images (call after assets are loaded)."""
     global air_im_gs, circle_im_gs, air_hitbox_im_gs, rocks_img, vignette_img
     circle_im_gs = []
     circle_rim_im_gs = []
@@ -220,6 +252,7 @@ def init():
 
 
 def rect_to_circle(left, top, width, height):
+    """Return `(x, y, radius)` of the circle circumscribing the given rect."""
     return left + width / 2, top + height / 2, math.dist((0, 0), (width, height)) / 2
 
 
@@ -229,10 +262,12 @@ _RADIUS_SNAP = 10
 
 
 def _snap_radius(r: float) -> int:
+    """Round `r` to a snap step so scaled images can be shared via the cache."""
     return int(round(r / _RADIUS_SNAP) * _RADIUS_SNAP)
 
 
 def _get_cached_scale(src_surface, pocket_type, img_index, radius, zoom):
+    """Return the cached scaled pocket image for the given type, index, radius and zoom."""
     key = (pocket_type, img_index, radius, zoom)
     if key not in _scaled_img_cache:
         side = max(1, int(2 * radius * zoom))
@@ -242,6 +277,7 @@ def _get_cached_scale(src_surface, pocket_type, img_index, radius, zoom):
 
 
 def _get_cached_mask(src_surface, pocket_type, img_index, radius, zoom):
+    """Return the cached pocket mask for the given type, index, radius and zoom."""
     key = (pocket_type, img_index, radius, zoom)
     if key not in _scaled_mask_cache:
         scaled_img = _get_cached_scale(src_surface, pocket_type, img_index, radius, zoom)
@@ -255,6 +291,8 @@ def _get_cached_mask(src_surface, pocket_type, img_index, radius, zoom):
 
 
 class Chunk:
+    """A square region of the world and everything registered inside it."""
+
     __slots__ = (
         "row",
         "col",
@@ -274,6 +312,7 @@ class Chunk:
     )
 
     def __init__(self, row, col, biome="default"):
+        """Create an unbuilt chunk at grid position `(row, col)` in `biome`."""
         self.row = row
         self.col = col
         self.biome = biome
@@ -300,9 +339,12 @@ class Chunk:
 
 
 class AirPocket:
+    """A circular region of carved-out terrain."""
+
     __slots__ = ("x", "y", "r", "true_r", "top", "left", "type", "player_made", "img_index", "rim_img_index")
 
     def __init__(self, x, y, radius, pocket_type="circle", player_made=False):
+        """Create a pocket of `radius` at `(x, y)`; `player_made` pockets use explosion rims."""
         radius = _snap_radius(radius)
         self.x = x
         self.y = y
@@ -319,23 +361,28 @@ class AirPocket:
         self.rim_img_index = random.randint(0, len(rim_imgs) - 1)
 
     def get_img(self, zoom):
+        """Return the pocket's cutout image scaled for `zoom`."""
         imgs = air_im_gs[self.type]
         return _get_cached_scale(imgs[self.img_index], self.type, self.img_index, self.true_r, zoom)
 
     def get_hitbox_img(self, zoom):
+        """Return the pocket's hitbox image scaled for `zoom`."""
         return _get_cached_scale(air_hitbox_im_gs[self.type], self.type + "_hitbox", 0, self.true_r, zoom)
 
     def get_hitbox_mask(self):
         # collision is always sampled at native (zoom=1) resolution -- no
         # need for a mask per zoom, unlike get_img/get_hitbox_img/get_rim_img
         # which feed the per-zoom rendered visuals.
+        """Return the pocket's hitbox mask at zoom 1."""
         return _get_cached_mask(air_hitbox_im_gs[self.type], self.type + "_hitbox", 0, self.true_r, 1)
 
     def get_rim_img(self, zoom):
+        """Return the pocket's rim image scaled for `zoom`."""
         rim_imgs = air_explode_im_gs[self.type] if self.player_made else air_rim_im_gs[self.type]
         return _get_cached_scale(rim_imgs[self.rim_img_index], self.type + "rim_playermade:" + str(self.player_made), self.rim_img_index, self.true_r, zoom)
 
     def close(self, x, y, radius):
+        """Return whether a circle at `(x, y)` with `radius` overlaps this pocket."""
         return math.dist((self.x, self.y), (x, y)) < radius + self.r
 
 
@@ -413,8 +460,10 @@ def _plan_border_pockets(rect):
 
 
 class Terrain:
-    def __init__(self, world_width: int, world_height: int, default_zooms: list = (0.1, 2)):
+    """The world's terrain: chunk storage, generation, collision and drawing."""
 
+    def __init__(self, world_width: int, world_height: int, default_zooms: list = (0.1, 2)):
+        """Create terrain for a world of the given size, pre-scaling for `default_zooms`."""
         self.knockback_circles = []
         self.new_knockback_circles = []
         self.player_damage_circles = []
@@ -484,6 +533,7 @@ class Terrain:
     # ------------------------------------------------------------------
 
     def get_or_create_chunk(self, row, col):
+        """Return the chunk at `(row, col)`, creating it if needed."""
         key = (row, col)
         chunk = self.chunks.get(key)
         if chunk is None:
@@ -492,6 +542,7 @@ class Terrain:
         return chunk
 
     def _chunks_in_rect(self, left, top, width, height, pad=1):
+        """Return the `(row, col)` keys of chunks overlapping a rect, padded by `pad` chunks."""
         col_start = math.floor(left / CHUNK_SIZE) - pad
         col_end = math.floor((left + width) / CHUNK_SIZE) + pad
         row_start = max(0, math.floor(top / CHUNK_SIZE) - pad)
@@ -501,6 +552,7 @@ class Terrain:
                 yield row, col
 
     def _chunks_near(self, x, y, radius, pad=1):
+        """Return the chunks within `radius` of `(x, y)`, padded by `pad` chunks."""
         row_c = int(math.floor(y / CHUNK_SIZE))
         col_c = int(math.floor(x / CHUNK_SIZE))
         chunk_radius = int(math.ceil(radius / CHUNK_SIZE)) + pad
@@ -511,6 +563,7 @@ class Terrain:
                     yield chunk
 
     def _nests_near(self, x, y, radius):
+        """Return the unique nests near `(x, y)`."""
         seen = set()
         result = []
         for chunk in self._chunks_near(x, y, radius, 0):
@@ -521,6 +574,7 @@ class Terrain:
         return result
 
     def _cells_near(self, x, y, radius):
+        """Return the unique cells near `(x, y)`."""
         seen = set()
         result = []
         for chunk in self._chunks_near(x, y, radius):
@@ -531,6 +585,7 @@ class Terrain:
         return result
 
     def _nests_touching_rect(self, rect):
+        """Return the unique nests registered in chunks overlapping `rect`."""
         seen = set()
         result = []
         for row, col in self._chunks_in_rect(rect.left, rect.top, rect.width, rect.height, pad=0):
@@ -544,6 +599,7 @@ class Terrain:
         return result
 
     def _elements_touching_rect(self, rect):
+        """Return the unique elements registered in chunks overlapping `rect`."""
         seen = set()
         result = []
         for row, col in self._chunks_in_rect(rect.left, rect.top, rect.width, rect.height, pad=0):
@@ -557,6 +613,7 @@ class Terrain:
         return result
 
     def _structures_touching_rect(self, rect):
+        """Return the unique structures registered in chunks overlapping `rect`."""
         seen = set()
         result = []
         for row, col in self._chunks_in_rect(rect.left, rect.top, rect.width, rect.height, pad=0):
@@ -570,6 +627,7 @@ class Terrain:
         return result
 
     def _elements_touching_chunks(self, chunks):
+        """Return the unique elements registered in the given chunks."""
         seen = set()
         result = []
         for chunk in chunks:
@@ -580,6 +638,7 @@ class Terrain:
         return result
 
     def _cells_in_rect(self, rect):
+        """Return the unique cells registered in chunks overlapping `rect`."""
         seen = set()
         result = []
         for row, col in self._chunks_in_rect(rect.left, rect.top, rect.width, rect.height, pad=0):
@@ -612,6 +671,7 @@ class Terrain:
                 self._bake_structure_into_chunk(chunk, structure)
 
     def _bake_structure_into_chunk(self, chunk, structure):
+        """Carve a structure's erase rects into `chunk`'s hitbox and visuals."""
         left, top = chunk.col * CHUNK_SIZE, chunk.row * CHUNK_SIZE
         with chunk.lock:
             if chunk.mask is not None:
@@ -646,6 +706,7 @@ class Terrain:
     # ------------------------------------------------------------------
 
     def _get_terrain_layer_surface(self, real_window_size):
+        """Return the cached terrain layer surface, recreating it if the size changed."""
         if self._terrain_layer is None or self._terrain_layer_size != real_window_size:
             self._terrain_layer = pygame.Surface(real_window_size, pygame.SRCALPHA)
             self._terrain_layer_size = real_window_size
@@ -672,6 +733,7 @@ class Terrain:
     }
 
     def _get_unbuilt_placeholder(self, zoom, state):
+        """Return the placeholder surface drawn for chunks that are not built yet."""
         key = (zoom, state)
         if key not in self._placeholder_surfaces:
             chunk_px = max(1, int(CHUNK_SIZE * zoom))
@@ -685,6 +747,7 @@ class Terrain:
     # ------------------------------------------------------------------
 
     def _noise_val(self, x, y, scale=1):
+        """Return cheap sinusoidal pseudo-noise at `(x, y)`."""
         x, y = x * scale, y * scale
         v = math.sin(x * 0.017 + y * 0.011) * 0.4
         v += math.cos(x * 0.031 - y * 0.023) * 0.3
@@ -693,9 +756,11 @@ class Terrain:
         return max(-1.0, min(1.0, v))
 
     def _depth_fraction(self, y):
+        """Return how deep `y` is in the world, from 0 (top) to 1 (bottom)."""
         return max(0.0, min(1.0, y / self.world_height))
 
     def _depth_color(self, world_x, world_y):
+        """Return the base terrain color at a world position."""
         depth_frac = self._depth_fraction(world_y)
         noise = self._noise_val(world_x, world_y) * 0.03
         d = max(0.0, min(1.0, depth_frac + noise))
@@ -712,6 +777,7 @@ class Terrain:
         return PALETTE[-1][1]
 
     def _make_gradient_surf(self, tl, tr, bl, br, width, height):
+        """Build a surface of `width` x `height` blending four corner colors."""
         surf = self._get_scratch_surface(2, 2)
         surf.set_at((0, 0), tl)
         surf.set_at((1, 0), tr)
@@ -724,6 +790,7 @@ class Terrain:
     # ------------------------------------------------------------------
 
     def _render_base_terrain(self, row, col, zoom):
+        """Render a chunk's uncarved terrain visuals at `zoom`."""
         rocks = self._rocks_scaled[zoom]
         rocks_span_px = int(rocks_world_span * zoom)
         chunk_px = max(1, int(CHUNK_SIZE * zoom))
@@ -760,7 +827,7 @@ class Terrain:
             if chunk.built:
                 return
             rules = BIOME_RULES.get(chunk.biome, BIOME_RULES["default"])
-            fill_mode = rules.get("fill_mode", "solid")
+            fill_mode = rules.get("fill_mode", "solid")  # noqa: F841 -- reserved for future biomes
             # "air" fill_mode reserved for future biomes that start hollow
             # and add solid features instead of carving them out. Not
             # implemented -- falls back to "solid" behavior for now.
@@ -786,6 +853,7 @@ class Terrain:
                 self._built_chunk_keys.add((chunk.row, chunk.col))
 
     def get_chunk_if_built(self, row, col):
+        """Return the chunk at `(row, col)` if it exists and is built, else None."""
         chunk = self.chunks.get((row, col))
         if chunk is not None and chunk.built:
             return chunk
@@ -796,12 +864,14 @@ class Terrain:
     # ------------------------------------------------------------------
 
     def _carve_hitbox(self, chunk, air_pocket):
+        """Subtract an air pocket from a chunk's collision mask."""
         left, top = chunk.col * CHUNK_SIZE, chunk.row * CHUNK_SIZE
         l = int(air_pocket.left - left)
         t = int(air_pocket.top - top)
         chunk.mask.erase(air_pocket.get_hitbox_mask(), (l, t))
 
     def _carve_visual(self, chunk, air_pocket, zoom):
+        """Subtract an air pocket from a chunk's visuals at `zoom`."""
         left, top = chunk.col * CHUNK_SIZE, chunk.row * CHUNK_SIZE
         l = zoom * (air_pocket.left - left)
         t = zoom * (air_pocket.top - top)
@@ -823,6 +893,7 @@ class Terrain:
         surf.blit(mask, (l, t))
 
     def _carve_hitbox_rect(self, chunk, rect):
+        """Subtract a rect from a chunk's collision mask."""
         left, top = chunk.col * CHUNK_SIZE, chunk.row * CHUNK_SIZE
         offset = (int(rect.left - left), int(rect.top - top))
         chunk.mask.erase(self._get_rect_mask(rect.width, rect.height), offset)
@@ -875,12 +946,14 @@ class Terrain:
     # ------------------------------------------------------------------
 
     def start_streaming(self):
+        """Start the background thread that builds chunks (idempotent)."""
         if self._stream_thread is not None:
             return
         self._stream_thread = threading.Thread(target=self._stream_worker_loop, daemon=True)
         self._stream_thread.start()
 
     def _stream_worker_loop(self):
+        """Background loop that builds the nearest pending chunk."""
         while True:
             key = self._pop_nearest_pending()
             if key is None:
@@ -1034,6 +1107,7 @@ class Terrain:
         return False
 
     def _grow_cave(self, shape, x, y, r, direction, max_pockets):
+        """Generate a cave of the given `shape` starting at `(x, y)`."""
         if shape == "skinny":
             self.generate_skinny_cave(x, y, r, direction, max_pockets=max_pockets)
         else:
@@ -1053,6 +1127,7 @@ class Terrain:
                 self._grow_cave(cfg["shape"], x, y, r, direction, cfg["max_pockets"])
 
     def generate_nests_for_chunk(self, chunk, rules):
+        """Populate `chunk` with nests according to the biome `rules`."""
         for nest_type, cfg in rules.get("nest_rules", {}).items():
             for _ in range(poisson_count(cfg["expected_per_chunk"])):
                 x = chunk.col * CHUNK_SIZE + random.randint(0, CHUNK_SIZE)
@@ -1096,15 +1171,15 @@ class Terrain:
         successful spawn also tries to grow into a short row by attempting
         one more of the same element directly to its left and right. No-op
         for a chunk with no air pockets to anchor against."""
-        # local imports -- scripts.elements.elements imports scripts.terrain
+        # local imports -- scripts.environment.elements.elements imports scripts.environment.terrain
         # at module level, so importing it back at terrain.py's own module
         # level would be circular. Neither side touches the other's
         # contents until these functions actually run, so a plain top-level
         # import would likely work too, but a local import here sidesteps
         # the question entirely.
-        import scripts.elements.elements as elements
-        import scripts.elements.spike as spike
-        import scripts.elements.vine as vine
+        import scripts.environment.elements.elements as elements
+        import scripts.environment.elements.spike as spike
+        import scripts.environment.elements.vine as vine
 
         if not chunk.air_pockets:
             return
@@ -1150,6 +1225,7 @@ class Terrain:
         # size's own randint call below requires it (a float y makes
         # `100 + (y * 150) // self.world_height` a float, which
         # random.randint rejects).
+        """Create and register a nest at `(x, y)`; return it."""
         x, y = round(x), round(y)
         y = max(max_air_pocket_radius, min(self.world_height - max_air_pocket_radius, y))
         if size == 0:
@@ -1177,6 +1253,7 @@ class Terrain:
         return True
 
     def generate_blob_cave(self, start_x, start_y, start_r, start_dir=0, max_pockets=10):
+        """Generate a cave of overlapping round pockets."""
         if max_pockets > 0 and (start_y - 2 * start_r) > 0 and start_y - start_r < self.world_height and start_r > 0 and not self._overlaps_finalized_chunk(start_x, start_y, start_r * rim_pocket_ratio):
             self.add_air_pocket_clump(start_x, start_y, start_r)
             for i in range(2):
@@ -1189,6 +1266,7 @@ class Terrain:
                     break
 
     def generate_skinny_cave(self, start_x, start_y, start_r, start_dir=0, max_pockets=20, shrinking=False):
+        """Generate a narrow winding cave tunnel."""
         if max_pockets > 0 and (start_y - 2 * start_r) > 0 and start_y - start_r < self.world_height and start_r > 0 and not self._overlaps_finalized_chunk(start_x, start_y, start_r * rim_pocket_ratio):
             self.add_air_pocket_clump(start_x, start_y, start_r)
             for i in range(2):
@@ -1207,6 +1285,7 @@ class Terrain:
         # generation loop, this only ever runs once from MASTER_CAVE_ORIGIN
         # (see _generate_master_cave), drifting by at most ~50 units/step,
         # so it never travels anywhere near the edge of the generation span.
+        """Generate a cave that descends toward the bottom of the world."""
         while start_y - start_r < self.world_height and not self._overlaps_finalized_chunk(start_x, start_y, start_r * rim_pocket_ratio):
             self.add_air_pocket_clump(start_x, start_y, start_r)
             if start_y > 600 and start_y < self.world_height - 600 and random.randint(1, 100) == 1:
@@ -1220,6 +1299,7 @@ class Terrain:
             # self.generate_descending_cave(x, y, r, dir)
 
     def generate_bedrock_cave(self, start_x, start_y, start_r, start_dir=0, max_pockets=3):
+        """Generate a small cave in the bedrock layer."""
         if max_pockets > 0 and (start_y - 2 * start_r) > 0 and start_y - start_r < self.world_height and start_r > 0:
             self.add_air_pocket_clump(start_x, start_y, start_r)
             for i in range(2):
@@ -1232,6 +1312,7 @@ class Terrain:
                     break
 
     def add_air_pocket_clump(self, x, y, radius, player_made=False, override=False, spreading=1 / 3, spawn_particles=False):
+        """Carve a clump of overlapping pockets around `(x, y)`."""
         spreading = radius * spreading
         for i in range(3):
             self.add_air_pocket(x + spreading * (random.random() * 2 - 1), y + spreading * (random.random() * 2 - 1), radius, player_made=player_made, override=override)
@@ -1244,6 +1325,7 @@ class Terrain:
         # generation works in world-integer coordinates throughout -- callers
         # (add_air_pocket_clump's jitter, cave-growth's cos/sin steps) pass
         # floats, normalized here rather than at every call site.
+        """Carve an air pocket of `radius` at `(x, y)`, updating affected chunks."""
         x, y = round(x), round(y)
         radius = min(radius, max_air_pocket_radius)
 
@@ -1375,9 +1457,11 @@ class Terrain:
                     self._reblit_solid_structures_on_chunk(chunk)
 
     def add_enemy(self, enemy):
+        """Add `enemy` to the active enemy list."""
         self.enemies.append(enemy)
 
     def add_cell(self, coords, velocities=(1, 1), charges=None, filter_type="white"):
+        """Spawn a cell at `coords` if the position is free."""
         if validate_cell_coords(self, coords):
             new_cell = Cell(self.default_zooms, coords, velocities, charges=charges, filter_type=filter_type)
             row = math.floor(new_cell.y / CHUNK_SIZE)
@@ -1390,18 +1474,22 @@ class Terrain:
         # chunks as they move (only ever appended once, in add_cell), so a cell that's drifted
         # since being thrown is still stored under its *original* chunk (cell.origin_chunk_key),
         # not its current one.
+        """Remove `cell` from its chunk and clear its interaction display."""
         self.remove_interaction_display(cell.interaction_display, True)
         chunk = self.chunks.get(cell.origin_chunk_key)
         if chunk is not None and cell in chunk.cells:
             chunk.cells.remove(cell)
 
     def add_screen_shake(self, amount):
+        """Queue `amount` of screen shake."""
         self.pending_shake += amount
 
     def add_interaction_display(self, display):
+        """Show `display` as in range of the player."""
         self.display_manager.display_in_range(display)
 
     def remove_interaction_display(self, display, complete=False):
+        """Hide `display`; `complete` marks the interaction as finished."""
         self.display_manager.display_out_range(display, complete=complete)
 
     # ------------------------------------------------------------------
@@ -1409,6 +1497,7 @@ class Terrain:
     # ------------------------------------------------------------------
 
     def draw_vignette(self, surface, window_size, offset_x=0, offset_y=0):
+        """Draw the screen-edge vignette."""
         w, h = window_size
         if self._vignette_surf is None or self._vignette_size != window_size:
             self._vignette_surf = pygame.transform.smoothscale(vignette_img, (w, h))
@@ -1420,6 +1509,7 @@ class Terrain:
     # ------------------------------------------------------------------
 
     def _get_rect_mask(self, width, height):
+        """Return a cached fully filled mask of the given size."""
         key = (max(1, int(width)), max(1, int(height)))
         cached = self._rect_mask_cache.get(key)
         if cached is None:
@@ -1431,6 +1521,7 @@ class Terrain:
         # Collision is sampled from the chunk's single native-resolution
         # mask -- there's only one, not one per zoom (zoom only matters for
         # rendering, never for collision truth).
+        """Return whether the world point `(wx, wy)` is solid for collision."""
         if wy < 0:
             return False
         if wy >= self.world_height:
@@ -1445,6 +1536,7 @@ class Terrain:
         return bool(chunk.mask.get_at((px, py)))
 
     def _sample_chunk_visuals(self, wx, wy):
+        """Return whether the world point `(wx, wy)` is solid in the visuals."""
         if wy < 0:
             return False
         if wy >= self.world_height:
@@ -1459,6 +1551,7 @@ class Terrain:
         return chunk.visuals[1].get_at((px, py))[3] > 128
 
     def get_normal(self, x, y):  # coordinate should be adjacent to a collision point
+        """Return the approximate surface normal at `(x, y)`."""
         v_x = self._sample_chunk(x - 1, y) - self._sample_chunk(x + 1, y)
         v_y = self._sample_chunk(x, y - 1) - self._sample_chunk(x, y + 1)
         if v_x == v_y == 0:
@@ -1470,6 +1563,7 @@ class Terrain:
     def collide_rect(self, rect):
         # world-height floor: any part of the rect at/below world_height is
         # always a collision, matching _sample_chunk's wy >= world_height -> solid
+        """Return a colliding point if `rect` overlaps solid terrain, else a falsy value."""
         if rect.bottom - 1 >= self.world_height:
             return (rect.left, rect.bottom - 1)
 
@@ -1489,6 +1583,7 @@ class Terrain:
         return False
 
     def laser_collide_point(self, x, y):
+        """Return whether a laser point at `(x, y)` is blocked."""
         if self._sample_chunk_visuals(x, y):
             return True
         if self._sample_chunk(x, y):
@@ -1496,6 +1591,7 @@ class Terrain:
         return any(enemy.mode != "spawn" and enemy.rect.collidepoint(x, y) for enemy in self.enemies)
 
     def nests_collide_rect(self, rect):
+        """Return whether `rect` overlaps any nest."""
         rect_mask = self._get_rect_mask(rect.width, rect.height)
         for n in self._nests_touching_rect(rect):
             offset = (int(rect.left - n.left), int(rect.top - n.top))
@@ -1509,6 +1605,7 @@ class Terrain:
 
     # def draw_depth_background(self, surface, frame, offset_x=0, offset_y=0):
     def get_frame_color(self, size, frame, offset_x=0, offset_y=0):
+        """Return the terrain color at the center of the camera `frame`."""
         left, top, zoom = frame
         w, h = size
         cx = left + w / zoom / 2
@@ -1522,6 +1619,7 @@ class Terrain:
         # surface.fill(darken(self._depth_color(cx, cy)))
 
     def draw_collision_debug(self, surface, rect, frame, color=(255, 0, 0), offset_x=0, offset_y=0):
+        """Draw `rect` for collision debugging."""
         left, top, zoom = frame
         l = float(rect.left)
         r = float(rect.right - 1)
@@ -1534,6 +1632,7 @@ class Terrain:
                 pygame.draw.circle(surface, color, (int((wx - left) * zoom + offset_x), int((wy - top) * zoom + offset_y)), max(2, int(zoom * 2)))
 
     def draw_nest_gradients(self, window_size, surface, frame, lighting, hitboxes=False, offset_x=0, offset_y=0):
+        """Draw the glow gradients of nests in view."""
         left, top, zoom = frame
         w_width, w_height = window_size
         for n in self._nests_touching_rect(pygame.Rect(left, top, w_width / zoom, w_height / zoom)):
@@ -1541,6 +1640,7 @@ class Terrain:
                 lighting.draw_gradient(surface, frame, n.color, n.x, n.y, size=n.size, darken=n.glow / 255, offset_x=offset_x, offset_y=offset_y)
 
     def draw_enemy_gradients(self, window_size, surface, frame, lighting, offset_x=0, offset_y=0):
+        """Draw the glow gradients of enemies in view."""
         left, top, zoom = frame
         w_width, w_height = window_size
         screen_rect = pygame.Rect(left, top, w_width / zoom, w_height / zoom)
@@ -1549,6 +1649,7 @@ class Terrain:
                 lighting.draw_gradient(surface, frame, enemy.color, enemy.x, enemy.y, size=enemy.size * 2, darken=enemy.glow / 255, offset_x=offset_x, offset_y=offset_y)
 
     def draw_nests(self, window_size, surface, frame, hitboxes=False, offset_x=0, offset_y=0):
+        """Draw the nests in view."""
         left, top, zoom = frame
         w_width, w_height = window_size
         for n in self._nests_touching_rect(pygame.Rect(left, top, w_width / zoom, w_height / zoom)):
@@ -1556,6 +1657,7 @@ class Terrain:
                 n.draw(surface, frame, hitbox=hitboxes, offset_x=offset_x, offset_y=offset_y)
 
     def draw_structures_back(self, window_size, surface, frame, hitboxes=False, offset_x=0, offset_y=0):
+        """Draw the back layer of structures in view."""
         left, top, zoom = frame
         w_width, w_height = window_size
         for s in self._structures_touching_rect(pygame.Rect(left, top, w_width / zoom, w_height / zoom)):
@@ -1565,6 +1667,7 @@ class Terrain:
                 s.draw_back(surface, frame, offset_x=offset_x, offset_y=offset_y)
 
     def draw_structures_front(self, window_size, surface, frame, hitboxes=False, offset_x=0, offset_y=0):
+        """Draw the front layer of structures in view."""
         if hitboxes:
             return  # already drawn by draw_structures_back -- avoid drawing hitboxes twice
         left, top, zoom = frame
@@ -1573,6 +1676,7 @@ class Terrain:
             s.draw_front(surface, frame, offset_x=offset_x, offset_y=offset_y)
 
     def draw_elements_back(self, window_size, surface, frame, hitboxes=False, offset_x=0, offset_y=0):
+        """Draw the back layer of elements in view."""
         left, top, zoom = frame
         w_width, w_height = window_size
         for e in self._elements_touching_rect(pygame.Rect(left, top, w_width / zoom, w_height / zoom)):
@@ -1582,6 +1686,7 @@ class Terrain:
                 e.draw_back(surface, frame, offset_x=offset_x, offset_y=offset_y)
 
     def draw_elements_front(self, window_size, surface, frame, hitboxes=False, offset_x=0, offset_y=0):
+        """Draw the front layer of elements in view."""
         if hitboxes:
             return  # already drawn by draw_elements_back -- avoid drawing hitboxes twice
         left, top, zoom = frame
@@ -1590,6 +1695,7 @@ class Terrain:
             e.draw_front(surface, frame, offset_x=offset_x, offset_y=offset_y)
 
     def draw_health_bars(self, window_size, surface, frame, time=None, offset_x=0, offset_y=0):
+        """Draw the health bars of nests and enemies in view."""
         left, top, zoom = frame
         w_width, w_height = window_size
         for enemy in self.enemies:
@@ -1599,15 +1705,18 @@ class Terrain:
                 n.draw_health_bar(surface, frame, time, offset_x=offset_x, offset_y=offset_y)
 
     def draw_interaction_displays(self, surface, frame, time=None, offset_x=0, offset_y=0):
+        """Draw the interaction prompts."""
         self.display_manager.draw(surface, frame, time, offset_x, offset_y)
 
     def draw_cells(self, window_size, surface, frame, hitboxes=False, offset_x=0, offset_y=0):
+        """Draw the cells in view."""
         left, top, zoom = frame
         w_width, w_height = window_size
         for cell in self._cells_in_rect(pygame.Rect(left, top, w_width / zoom, w_height / zoom)):
             cell.draw(surface, frame, hitbox=hitboxes, offset_x=offset_x, offset_y=offset_y)
 
     def draw_enemies(self, window_size, surface, frame, hitboxes=False, offset_x=0, offset_y=0):
+        """Draw the enemies in view."""
         left, top, zoom = frame
         w_width, w_height = window_size
         for enemy in self.enemies:
@@ -1615,6 +1724,7 @@ class Terrain:
                 enemy.draw(surface, frame, hitbox=hitboxes, offset_x=offset_x, offset_y=offset_y)
 
     def draw_terrain(self, window_size, surface, frame, hitboxes=False, real_window_size=None, offset_x=0, offset_y=0):
+        """Draw the terrain layer onto `surface`."""
         if real_window_size is None:
             real_window_size = window_size
         left, top, zoom = frame
@@ -1656,6 +1766,7 @@ class Terrain:
         surface.blit(self._vignette_stencil, (0, 0))
 
     def get_terrain_layer(self, window_size, frame, hitboxes=False, real_window_size=None, offset_x=0, offset_y=0):
+        """Return the rendered terrain layer for the current camera `frame`."""
         if real_window_size is None:
             real_window_size = window_size
         left, top, zoom = frame

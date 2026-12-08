@@ -1,8 +1,10 @@
+"""Base class for decorative terrain elements anchored to the cave surface."""
+
 import math
 
 import pygame
 
-import scripts.terrain as terrain
+import scripts.environment.terrain as terrain
 from config import CHUNK_SIZE
 
 
@@ -64,6 +66,7 @@ class Element:
     SPAWN_SIDE = None
 
     def __init__(self, default_zooms, x, y, width, height, anchor_left, anchor_top, anchor_width, anchor_height):
+        """Create an element with a footprint and an anchor region it must touch."""
         self.x = x
         self.y = y
         self.default_zooms = default_zooms
@@ -102,9 +105,11 @@ class Element:
         return args[0], args[1], args[2], args[3], args[4], args[5]
 
     def get_footprint_rect(self):
+        """Return the footprint as a world-space rect."""
         return pygame.Rect(self.left, self.top, self.width, self.height)
 
     def get_anchor_rect(self):
+        """Return the anchor region as a world-space rect."""
         return pygame.Rect(self.anchor_left, self.anchor_top, self.anchor_width, self.anchor_height)
 
     def get_registration_rect(self):
@@ -153,6 +158,7 @@ class Element:
     # ------------------------------------------------------------------
 
     def get_collide_hitbox_mask(self):
+        """Return the lazily built collision mask (zoom 1)."""
         if self._collide_hitbox_mask is None:
             surf = self.get_collide_hitbox_surface(1)
             if surf is not None:
@@ -160,6 +166,7 @@ class Element:
         return self._collide_hitbox_mask
 
     def get_interaction_hitbox_mask(self):
+        """Return the lazily built interaction mask (zoom 1)."""
         if self._interaction_hitbox_mask is None:
             surf = self.get_interaction_hitbox_surface(1)
             if surf is not None:
@@ -177,11 +184,13 @@ class Element:
         return (self.left - cam_x) * zoom + offset_x, (self.top - cam_y) * zoom + offset_y
 
     def draw_back(self, surface, frame, offset_x=0, offset_y=0):
+        """Draw the back layer, if any, at the footprint's screen position."""
         img = self.get_back_surface(frame[2])
         if img:
             surface.blit(img, self._footprint_screen_pos(frame, offset_x, offset_y))
 
     def draw_front(self, surface, frame, offset_x=0, offset_y=0):
+        """Draw the front layer, if any, at the footprint's screen position."""
         img = self.get_front_surface(frame[2])
         if img:
             surface.blit(img, self._footprint_screen_pos(frame, offset_x, offset_y))
@@ -235,6 +244,7 @@ class Element:
 def _anchor_search_radius(anchor_width, anchor_height):
     # generous enough to catch every air pocket that could possibly reach
     # the anchor, regardless of which chunk(s) its truth data lives in
+    """Return how far from an anchor point to search for matching terrain."""
     return math.dist((0, 0), (anchor_width, anchor_height)) / 2 + terrain.max_air_pocket_radius * terrain.rim_pocket_ratio
 
 

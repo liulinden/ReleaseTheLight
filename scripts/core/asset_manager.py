@@ -1,3 +1,5 @@
+"""Image asset discovery, loading and optional on-disk caching."""
+
 import os
 import pickle
 import time
@@ -7,9 +9,23 @@ import pygame
 
 
 class AssetManager:
+    """Loads every image under an asset root and serves them by name.
+
+    Names are the file path relative to the root, without extension and with
+    forward slashes. Decoded pixel data can be cached in a pickle file so later
+    startups skip image decoding.
+    """
+
     IMAGE_EXTS = {".png", ".bmp", ".jpg", ".jpeg", ".gif", ".webp"}
 
     def __init__(self, root="assets", use_cache=False, cache_file=".asset_cache"):
+        """Configure the manager; nothing is loaded until `load` is called.
+
+        Args:
+            root: Directory searched recursively for image files.
+            use_cache: Whether to read/write the decoded-pixel cache.
+            cache_file: Cache file name, stored inside `root`.
+        """
         self.root = root
         self.use_cache = use_cache
         self.cache_file = os.path.join(root, cache_file)
@@ -18,6 +34,12 @@ class AssetManager:
         self.unused = set()
 
     def load(self, verbose=True, loading_screen=None):
+        """Load all assets, from the cache when it is valid, else from disk.
+
+        Args:
+            verbose: Print timing information when finished.
+            loading_screen: Optional loading screen used to report progress.
+        """
         start = time.perf_counter()
         paths = self._discover()
 
@@ -51,6 +73,11 @@ class AssetManager:
         return time.perf_counter() - start
 
     def get(self, name):
+        """Return the surface registered under `name`.
+
+        Raises:
+            KeyError: If no asset with that name was loaded.
+        """
         try:
             self.unused.discard(name)
             return self.images[name]
@@ -58,15 +85,19 @@ class AssetManager:
             raise KeyError(f"No asset named {name!r}. Available: {sorted(self.images)[:10]}...") from e
 
     def __getitem__(self, name):
+        """Alias for `get`."""
         return self.get(name)
 
     def __contains__(self, name):
+        """Return whether an asset named `name` is loaded."""
         return name in self.images
 
     def __len__(self):
+        """Return the number of loaded assets."""
         return len(self.images)
 
     def _discover(self):
+        """Walk the root and map asset names to file paths."""
         paths = {}
         for dirpath, _, files in os.walk(self.root):
             for fn in files:
@@ -78,12 +109,14 @@ class AssetManager:
         return paths
 
     def _name_for(self, full_path):
+        """Convert a file path into its asset name."""
         rel = os.path.relpath(full_path, self.root)
         rel = os.path.splitext(rel)[0]
         return rel.replace(os.sep, "/")
 
     @staticmethod
     def _load_one(item):
+        """Load a single `(name, path)` pair and return `(name, surface)`."""
         name, path = item
         try:
             return name, pygame.image.load(path)
@@ -92,9 +125,11 @@ class AssetManager:
             return name, None
 
     def _signature(self, paths):
+        """Return `{name: mtime}` used to detect a stale cache."""
         return {name: os.path.getmtime(p) for name, p in paths.items()}
 
     def _load_from_cache(self, paths, loading_screen=None):
+        """Try to populate images from the cache; return True on success."""
         try:
             with open(self.cache_file, "rb") as f:
                 blob = pickle.load(f)
@@ -114,6 +149,7 @@ class AssetManager:
         return True
 
     def _save_to_cache(self, paths):
+        """Write the decoded images and file signature to the cache file."""
         data = {}
         for name, surf in self.images.items():
             fmt = "RGBA"

@@ -24,14 +24,18 @@ scratch_second_surfaces = {}
 
 
 def get_surface(size):
+    """Return a cached per-pixel-alpha scratch surface of `size`."""
     if size not in scratch_surfaces:
         scratch_surfaces[size] = pygame.Surface(size, pygame.SRCALPHA)
     return scratch_surfaces[size]
 
+
 def get_second_surface(size):
+    """Return a second cached scratch surface of `size`."""
     if size not in scratch_second_surfaces:
         scratch_second_surfaces[size] = pygame.Surface(size, pygame.SRCALPHA)
     return scratch_second_surfaces[size]
+
 
 def get_bloom(surface, threshold=30, downscale=30, blur_passes=2, intensity=0.5):
     """

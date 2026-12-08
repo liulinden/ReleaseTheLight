@@ -1,16 +1,18 @@
+"""Spike elements that hurt the player on hard landings."""
+
 import random
 
 import pygame
 
-import scripts.elements.elements as elements
-from scripts.global_assets import get_asset
+import scripts.environment.elements.elements as elements
+from scripts.core.global_assets import get_asset
 
 # world-space width/height range every spike variant is drawn into -- source
 # art is square (2048x2048), so width and height always match. Sizes are
 # snapped to _SIZE_SNAP buckets so live-generated spikes reuse cached scaled
 # images/masks instead of each triggering a fresh pygame.transform.scale --
 # same approach as nest.py's _snap_nest_size.
-SIZE_MIN = 30
+SIZE_MIN = 60
 SIZE_MAX = 100
 DEFAULT_SIZE = 60
 _SIZE_SNAP = 10
@@ -38,12 +40,13 @@ VARIANTS = ["1", "2", "3", "4"]
 _raw_front_imgs = {}
 _raw_hitbox_imgs = {}
 
-_scaled_front_cache = {}   # (variant, size, zoom, flipped) -> Surface
+_scaled_front_cache = {}  # (variant, size, zoom, flipped) -> Surface
 _scaled_hitbox_cache = {}  # (variant, size, zoom, flipped) -> Surface
-_hitbox_mask_cache = {}    # (variant, size, flipped) -> Mask, native (zoom=1) resolution
+_hitbox_mask_cache = {}  # (variant, size, flipped) -> Mask, native (zoom=1) resolution
 
 
 def init():
+    """Load the raw spike images and hitboxes (call after assets are loaded)."""
     global _raw_front_imgs, _raw_hitbox_imgs
     _raw_front_imgs = {}
     _raw_hitbox_imgs = {}
@@ -53,14 +56,17 @@ def init():
 
 
 def _snap_size(size):
+    """Round `size` to a snap step so scaled images can be shared via the cache."""
     return max(_SIZE_SNAP, int(round(size / _SIZE_SNAP) * _SIZE_SNAP))
 
 
 def _anchor_geometry(size, top_frac=ANCHOR_TOP_FRAC):
+    """Return the anchor rect `(left, top, width, height)` for a spike of `size`."""
     return (size * ANCHOR_LEFT_FRAC, size * top_frac, size * ANCHOR_WIDTH_FRAC, size * ANCHOR_HEIGHT_FRAC)
 
 
 def _get_scaled_front(variant, size, zoom, flipped=False):
+    """Return the cached scaled front image for the variant, size and zoom."""
     key = (variant, size, zoom, flipped)
     cached = _scaled_front_cache.get(key)
     if cached is None:
@@ -73,6 +79,7 @@ def _get_scaled_front(variant, size, zoom, flipped=False):
 
 
 def _get_scaled_hitbox(variant, size, zoom, flipped=False):
+    """Return the cached scaled hitbox image for the variant, size and zoom."""
     key = (variant, size, zoom, flipped)
     cached = _scaled_hitbox_cache.get(key)
     if cached is None:
@@ -85,6 +92,7 @@ def _get_scaled_hitbox(variant, size, zoom, flipped=False):
 
 
 def _get_hitbox_mask(variant, size, flipped=False):
+    """Return the cached hitbox mask for the variant and size."""
     key = (variant, size, flipped)
     cached = _hitbox_mask_cache.get(key)
     if cached is None:
@@ -132,6 +140,7 @@ class Spike(elements.Element):
     SPAWN_SIDE = "bottom"  # rooted in the floor, pokes up into the pocket above it
 
     def __init__(self, default_zooms, x, y, variant=None, size=DEFAULT_SIZE):
+        """Create an upright spike (random variant if none given)."""
         if variant is None:
             variant = random.choice(VARIANTS)
         size = _snap_size(size)
@@ -144,34 +153,41 @@ class Spike(elements.Element):
     def get_placement_geometry(cls, variant=None, size=DEFAULT_SIZE):
         # variant is accepted only for signature symmetry with __init__ --
         # geometry never depends on it, so there's nothing to resolve here.
+        """Return footprint and anchor geometry used to test a placement."""
         size = _snap_size(size)
         anchor_left, anchor_top, anchor_width, anchor_height = _anchor_geometry(size)
         return size, size, anchor_left, anchor_top, anchor_width, anchor_height
 
     def get_collide_hitbox_surface(self, zoom):
+        """Return the collision hitbox surface at `zoom`."""
         return _get_scaled_hitbox(self.variant, self.size, zoom)
 
     def get_interaction_hitbox_surface(self, zoom):
+        """Return the interaction hitbox surface at `zoom`."""
         return _get_scaled_hitbox(self.variant, self.size, zoom)
 
     def get_front_surface(self, zoom):
+        """Return the front image at `zoom`."""
         return _get_scaled_front(self.variant, self.size, zoom)
 
     # both hitboxes share one prewarmed asset -- reuse it instead of each
     # instance lazily building its own redundant copy
     def get_collide_hitbox_mask(self):
+        """Return the collision mask."""
         return _get_hitbox_mask(self.variant, self.size)
 
     def get_interaction_hitbox_mask(self):
+        """Return the interaction mask."""
         return _get_hitbox_mask(self.variant, self.size)
 
     def on_touch(self, player, _terrain):
         # Called by Player.move_vertical only after both a broad-phase
         # rect check and a precise interaction_hitbox mask overlap already
         # passed -- this just decides whether that contact hurts.
+        """Damage the player if they land on the spike fast enough."""
         if player.immunity_timer == 0 and (player.y_speed) >= MIN_DAMAGE_Y_SPEED:
             player.immunity_timer = player.immunity_time
-            player.take_enemy_hit(DAMAGE * (2+(abs(player.y_speed)-MIN_DAMAGE_Y_SPEED)), _terrain)
+            player.take_enemy_hit(DAMAGE * (2 + (abs(player.y_speed) - MIN_DAMAGE_Y_SPEED)), _terrain)
 
 
 class UpsideDownSpike(Spike):
@@ -186,6 +202,7 @@ class UpsideDownSpike(Spike):
     SPAWN_SIDE = "top"  # rooted in the ceiling, hangs down into the pocket below it
 
     def __init__(self, default_zooms, x, y, variant=None, size=DEFAULT_SIZE):
+        """Create a ceiling spike (random variant if none given)."""
         if variant is None:
             variant = random.choice(VARIANTS)
         size = _snap_size(size)
@@ -198,26 +215,33 @@ class UpsideDownSpike(Spike):
 
     @classmethod
     def get_placement_geometry(cls, variant=None, size=DEFAULT_SIZE):
+        """Return footprint and anchor geometry used to test a placement."""
         size = _snap_size(size)
         anchor_left, anchor_top, anchor_width, anchor_height = _anchor_geometry(size, top_frac=UPSIDE_DOWN_ANCHOR_TOP_FRAC)
         return size, size, anchor_left, anchor_top, anchor_width, anchor_height
 
     def get_collide_hitbox_surface(self, zoom):
+        """Return the flipped collision hitbox surface at `zoom`."""
         return _get_scaled_hitbox(self.variant, self.size, zoom, flipped=True)
 
     def get_interaction_hitbox_surface(self, zoom):
+        """Return the flipped interaction hitbox surface at `zoom`."""
         return _get_scaled_hitbox(self.variant, self.size, zoom, flipped=True)
 
     def get_front_surface(self, zoom):
+        """Return the flipped front image at `zoom`."""
         return _get_scaled_front(self.variant, self.size, zoom, flipped=True)
 
     def get_collide_hitbox_mask(self):
+        """Return the flipped collision mask."""
         return _get_hitbox_mask(self.variant, self.size, flipped=True)
 
     def get_interaction_hitbox_mask(self):
+        """Return the flipped interaction mask."""
         return _get_hitbox_mask(self.variant, self.size, flipped=True)
 
     def on_touch(self, player, _terrain):
+        """Damage the player if they hit the spike upward fast enough."""
         if player.immunity_timer == 0 and (-player.y_speed) >= MIN_DAMAGE_Y_SPEED:
             player.immunity_timer = player.immunity_time
             player.take_enemy_hit(DAMAGE * (2 + (abs(player.y_speed) - MIN_DAMAGE_Y_SPEED)), _terrain)

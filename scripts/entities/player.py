@@ -1,15 +1,17 @@
+"""The player character: movement, charges, laser firing and drawing."""
+
 import math
 import random
 
 import pygame
 
-import scripts.laser as laser
-import scripts.laser_properties as laser_properties
-import scripts.terrain as terrain
-from scripts.global_assets import get_asset
-from scripts.UI.health_bar import HealthBar
-from scripts.UI.load_bar import LoadBar
-from scripts.util import channel_bound, charges_to_color, dist, frame_random, rotate_and_get_offset
+import scripts.entities.laser as laser
+import scripts.entities.laser_properties as laser_properties
+import scripts.environment.terrain as terrain
+from scripts.core.global_assets import get_asset
+from scripts.core.util import channel_bound, charges_to_color, dist, frame_random, rotate_and_get_offset
+from scripts.ui.health_bar import HealthBar
+from scripts.ui.load_bar import LoadBar
 
 SPRITE_WIDTH = 40
 SPRITE_HEIGHT = 40
@@ -49,6 +51,7 @@ ANIMATION_FPS = 13
 
 
 def filter_charges(filter_type, charges):
+    """Return `charges` as seen through the given laser filter (white, blue or red)."""
     match filter_type:
         case "white":
             return charges
@@ -62,6 +65,7 @@ filter_feeds = {"white": {"white": (1, 0, 0), "blue": (0, 1, 0), "red": (0, 0, 1
 
 
 def init():
+    """Load and prepare the player's images (call after assets are loaded)."""
     global PLAYER_IMGS, LASER_IMPACT_IMGS_RAW
 
     img_set = []
@@ -99,6 +103,7 @@ class LaserImpact:
     _frame_duration = 1000 / IMPACT_FPS
 
     def __init__(self, x, y, angle, source_laser, scaled_im_gs):
+        """Create an impact effect at `(x, y)` oriented along `angle`."""
         self.x = x
         self.y = y
         self.angle = angle
@@ -112,6 +117,7 @@ class LaserImpact:
 
     def tick(self, frame_length, active_laser):
         # update position if source laser is still active
+        """Advance the effect; follow the source laser while it remains active."""
         if self.source_laser is not None:
             if self.source_laser is active_laser:
                 lase = self.source_laser
@@ -125,6 +131,7 @@ class LaserImpact:
         return self.timer >= self._frame_duration * IMPACT_FRAMES  # True = finished
 
     def draw(self, surface, frame, color, zoom, offset_x=0, offset_y=0):
+        """Draw the current impact frame onto `surface`."""
         left, top, _ = frame
         frame_index = min(IMPACT_FRAMES - 1, int(self.timer / self._frame_duration))
         img = self.scaled_im_gs[zoom][frame_index]
@@ -153,7 +160,10 @@ class LaserImpact:
 
 
 class Player:
+    """The player: physics, charge/health system, laser and rendering."""
+
     def __init__(self, default_zooms, x, y, dimensions=(10, 30)):
+        """Create a player spawning at `(x, y)` with a hitbox of `dimensions`."""
         self.spawn_x = x
         self.spawn_y = y
         self.x = x
@@ -234,6 +244,7 @@ class Player:
             self._impact_im_gs[zoom] = [pygame.transform.smoothscale(img, (size, size)) for img in LASER_IMPACT_IMGS_RAW]
 
     def reset_player(self):
+        """Respawn the player at the spawn point with starting charges."""
         self.x = self.spawn_x
         self.y = self.spawn_y
         self.x_speed = 0
@@ -248,6 +259,7 @@ class Player:
         self.laser = None
 
     def update_costume(self, frame_length, mouse_pos):
+        """Advance the animation and pick the sprite based on movement and aim."""
         self.animation_timer = (self.animation_timer + frame_length) % (1000 / ANIMATION_FPS * (ANIMATION_LENGTHS[self.animation_type]))
         previous_animation_type = self.animation_type
 
@@ -288,13 +300,16 @@ class Player:
         # pygame.Rect rounds float assignment to the nearest int rather than flooring it,
         # which doesn't match terrain._sample_chunk's floor-based pixel grid -- floor
         # explicitly so self.rect.x/y always lands on the same pixel grid collision uses.
+        """Sync the collision rect with the player's position."""
         self.rect.x, self.rect.y = math.floor(self.x - self.width / 2), math.floor(self.y - self.height / 2)
 
     def update_color(self):
+        """Recompute the player's glow color from their charges."""
         cw, cb, cr = self.practical_charges.values()
         self.color = charges_to_color(cw, cb, cr, self.max_charge)
 
     def update_charge_capacity(self):
+        """Recompute charge capacity from the cell count and clamp any overflow."""
         self.charge_capacity = self.n_cells * 25
         total_charge = sum(self.charges.values())
         overflow = 0
@@ -309,6 +324,7 @@ class Player:
         # returns a picked-up cell's stored charge exactly as-is -- unlike add_charge,
         # this doesn't run it through filter_feeds' conversion rates, since it's not being
         # fed in fresh through the current filter, it's the same charge the cell was holding
+        """Add `charges` (a color dict) to the player, discarding overflow."""
         for color in self.charges:
             self.charges[color] += charges[color]
 
@@ -322,15 +338,17 @@ class Player:
         self.practical_charges = filter_charges(self.filter_type, self.charges)
 
     def update_laser_stats(self):
+        """Recompute laser attributes from the player's current charges."""
         laser_properties.set_laser_attributes(self.laser_attributes, self.practical_charges, self.filter_type, self.max_charge)
 
     def set_charges(self, white, blue, red):
+        """Set the white, blue and red charges directly."""
         self.charges["white"] = white
         self.charges["blue"] = blue
         self.charges["red"] = red
 
     def add_charge(self, added_charge, charge_distribution):
-
+        """Add `added_charge` split across colors by `charge_distribution`."""
         sum_added = 0
         for color in self.charges:
             add = charge_distribution[color] * added_charge
@@ -357,6 +375,7 @@ class Player:
         return sum_added - overflow
 
     def lose_charge(self, loss):
+        """Remove `loss` charge across colors; return True if the player ran out."""
         if self.filter_type == "white":
             n_split = 3
             while n_split > 0:
@@ -414,21 +433,26 @@ class Player:
         return cell_charges
 
     def deal_damage(self, damage):
+        """Queue `damage` to be applied on the next tick."""
         self.queued_damage += damage
 
     def take_enemy_hit(self, damage, _terrain):
+        """Apply an enemy hit: damage, hit stop, damage flash and particles."""
         self.deal_damage(damage)
         self.pending_hit_stop = HIT_STOP_DURATION
         self.pending_damage_flash = True
         _terrain.particles.spawn_light_particles(int(damage / 4), self.color, 20, self.x, self.y)
 
     def drain_damage(self, damage):
+        """Queue `damage` from a continuous drain (no hit effects)."""
         self.queued_drain_damage += damage
 
     def get_laser_start(self):
+        """Return the world position where the laser leaves the player."""
         return self.x - SPRITE_WIDTH / 2 + ARM_PIVOT_X, self.y - SPRITE_HEIGHT / 2 + ARM_PIVOT_Y + 3
 
     def tick(self, frame_length, _terrain: terrain.Terrain, mouse_pos, keys_down, events):
+        """Advance the player one frame; return True if the player died."""
         if self.lose_charge(self.queued_damage) or self.lose_charge(self.queued_drain_damage):
             return True
         self.queued_damage = 0
@@ -549,7 +573,6 @@ class Player:
                         self.pending_hit_stop = max(self.pending_hit_stop, LASER_HIT_STOP_DURATION)
                         self.pending_laser_flash = True
                         if self.laser.collision[1] in ("enemies", "nests"):
-
                             # kill tangent velocity
 
                             dx = self.x - x
@@ -700,9 +723,9 @@ class Player:
         return False
 
     def move_horizontal(self, frame_length, _terrain: terrain.Terrain):
-
         # TODO - add slope platforming
 
+        """Move along x by `speed * frame_length`, resolving terrain collisions and slopes."""
         self.x += frame_length * self.x_speed
         self.update_rect()
         if self.colliding_with_terrain(_terrain):
@@ -726,6 +749,7 @@ class Player:
             self.x_speed = 0
 
     def move_vertical(self, frame_length, _terrain: terrain.Terrain):
+        """Move along y by `speed * frame_length`, resolving terrain collisions."""
         self.on_ground = False
         self.y += frame_length * self.y_speed
         self.update_rect()
@@ -763,6 +787,7 @@ class Player:
             self.y_speed = 0
 
     def draw(self, surface, frame, hitboxes=False, offset_x=0, offset_y=0, tilt=0):
+        """Draw the player (and optionally hitboxes) onto `surface`."""
         cam_x, cam_y, zoom = frame
         if hitboxes:
             self.update_rect()
@@ -806,6 +831,7 @@ class Player:
                 impact.draw(surface, frame, boosted_color, zoom, offset_x=offset_x, offset_y=offset_y)
 
     def draw_cell_charge_bar(self, surface, frame, offset_x=0, offset_y=0):
+        """Draw the charge bar of the player's cells beside the sprite."""
         cam_x, cam_y, zoom = frame
         side = 1 if self.facing == "right" else -1
         bar_x = self.x + side * CELL_CHARGE_BAR_SIDE_OFFSET
@@ -813,6 +839,7 @@ class Player:
         self.cell_charge_bar.draw(surface, self.color, ((bar_x - cam_x) * zoom + offset_x, (self.y - cam_y) * zoom + offset_y), hold_fraction)
 
     def colliding_with_terrain(self, _terrain):
+        """Return whether the player's rect overlaps solid terrain."""
         return _terrain.collide_rect(self.rect)
 
     def check_element_touch(self, _terrain):

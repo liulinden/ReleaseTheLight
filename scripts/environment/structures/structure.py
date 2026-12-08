@@ -1,3 +1,5 @@
+"""Base class for large placed structures (footprint, hitboxes, drawing)."""
+
 import pygame
 
 
@@ -38,6 +40,12 @@ class Structure:
     """
 
     def __init__(self, x, y, width, height, default_zooms, erase_rects=()):
+        """Create a structure centered at `(x, y)` with the given footprint size.
+
+        Args:
+            default_zooms: Zoom levels for which visuals are pre-built.
+            erase_rects: Rects (relative to the footprint) of terrain to clear.
+        """
         self.x = x  # world-space centre x
         self.y = y  # world-space centre y
         self.default_zooms = default_zooms
@@ -56,9 +64,11 @@ class Structure:
         self._interaction_hitbox_mask = None
 
     def get_footprint_rect(self):
+        """Return the footprint as a world-space rect."""
         return pygame.Rect(self.left, self.top, self.width, self.height)
 
     def get_erase_rects(self):
+        """Return the rects of terrain this structure clears."""
         return self.erase_rects
 
     def get_registration_rect(self):
@@ -103,6 +113,7 @@ class Structure:
     # ------------------------------------------------------------------
 
     def get_collide_hitbox_mask(self):
+        """Return the lazily built collision mask (zoom 1)."""
         if self._collide_hitbox_mask is None:
             surf = self.get_collide_hitbox_surface(1)
             if surf is not None:
@@ -110,6 +121,7 @@ class Structure:
         return self._collide_hitbox_mask
 
     def get_interaction_hitbox_mask(self):
+        """Return the lazily built interaction mask (zoom 1)."""
         if self._interaction_hitbox_mask is None:
             surf = self.get_interaction_hitbox_surface(1)
             if surf is not None:
@@ -127,11 +139,13 @@ class Structure:
         return (self.left - cam_x) * zoom + offset_x, (self.top - cam_y) * zoom + offset_y
 
     def draw_back(self, surface, frame, offset_x=0, offset_y=0):
+        """Draw the back layer, if any, at the footprint's screen position."""
         img = self.get_back_surface(frame[2])
         if img:
             surface.blit(img, self._footprint_screen_pos(frame, offset_x, offset_y))
 
     def draw_front(self, surface, frame, offset_x=0, offset_y=0):
+        """Draw the front layer, if any, at the footprint's screen position."""
         img = self.get_front_surface(frame[2])
         if img:
             surface.blit(img, self._footprint_screen_pos(frame, offset_x, offset_y))

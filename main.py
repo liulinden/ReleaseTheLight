@@ -4,9 +4,9 @@ import os
 import pygame
 
 import config as config
-import scripts.gl_present as gl_present
+import scripts.rendering.gl_present as gl_present
 from releaseTheLight import Game
-from scripts.loading_screen import LoadingScreen, UserQuitDuringLoadingError
+from scripts.rendering.loading_screen import LoadingScreen, UserQuitDuringLoadingError
 
 
 def main():

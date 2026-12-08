@@ -67,6 +67,7 @@ def collect_candidates(root: Path) -> dict:
 
     return {name: camel_to_snake(name) for name in names if camel_to_snake(name) != name}
 
+
 class RenameTransformer(cst.CSTTransformer):
     def __init__(self, rename_map: dict):
         self.rename_map = rename_map

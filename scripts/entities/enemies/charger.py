@@ -1,6 +1,8 @@
+"""Charger enemy that winds up and rams the player."""
+
 import math
 
-from scripts.enemies._enemy import Enemy, GLOW_DECAY_MS, TILT_DECAY_RATE, animation_fps
+from scripts.entities.enemies._enemy import GLOW_DECAY_MS, TILT_DECAY_RATE, Enemy, animation_fps
 
 
 class Charger(Enemy):
@@ -48,6 +50,7 @@ class Charger(Enemy):
     COOLDOWN_DURATION = 900  # ms spent recovering after a charge, no active movement
 
     def __init__(self, default_zooms, nest, color, size, nest_health, x, y):
+        """Create a charger scaled from its nest's health."""
         super().__init__(default_zooms, nest, Charger.costume, color, x, y, size, nest_health * Charger.health_factor * size / Charger.size_range[1])
         self.knockback = 0.25
         self.speed = 1.2
@@ -60,6 +63,7 @@ class Charger(Enemy):
         self._carve_cooldown = 0
 
     def tick_enemy_behavior(self, frame_length, player):
+        """Run the load / charge-attack state machine."""
         if self.mode == "load":
             self.charge_timer -= frame_length
             self.x_speed = -self.charge_direction * Charger.LOAD_BACK_SPEED
@@ -112,6 +116,7 @@ class Charger(Enemy):
                 self.facing = "right" if dx > 0 else "left"
 
     def attempt_movement(self, frame_length, _terrain):
+        """Move, carving through terrain while charging."""
         if self.mode != "charge_attack":
             super().attempt_movement(frame_length, _terrain)
             return
@@ -133,6 +138,7 @@ class Charger(Enemy):
             self._carve_cooldown = Charger.CARVE_INTERVAL
 
     def handle_attack(self, player, _terrain):
+        """Hurt the player on contact while charging."""
         if self.mode == "charge_attack":
             if player.immunity_timer == 0 and self.rect.colliderect(player.rect):
                 player.immunity_timer = player.immunity_time
@@ -149,6 +155,7 @@ class Charger(Enemy):
         # Charger's own timers in tick_enemy_behavior, not by animation
         # length. Standard "attack" (melee) keeps the base class's lifecycle
         # (ends when its animation finishes).
+        """Advance animation, glow and tilt for one frame."""
         self.glow = max(0, self.glow - 255 / GLOW_DECAY_MS * frame_length)
         if self.tilt > 0:
             self.tilt = max(0, self.tilt - TILT_DECAY_RATE * frame_length)
@@ -159,11 +166,7 @@ class Charger(Enemy):
         display_mode = Charger._DISPLAY_MODE.get(self.mode, self.mode)
         anim_length = self.animation_lengths[display_mode]
 
-        if self.mode == "spawn":
-            if self.animation_timer >= anim_length * 1000 / animation_fps:
-                self.mode = "walk"
-                self.animation_timer = 0
-        elif self.mode == "attack":
+        if self.mode == "spawn" or self.mode == "attack":
             if self.animation_timer >= anim_length * 1000 / animation_fps:
                 self.mode = "walk"
                 self.animation_timer = 0
@@ -183,6 +186,7 @@ class Charger(Enemy):
         # TODO: remove this mode-swap once "load"/"charge_attack"/"cooldown"
         # have real art -- borrows the walk/attack animation as a
         # placeholder for the image lookup.
+        """Draw the charger using its display mode's costume."""
         real_mode = self.mode
         self.mode = Charger._DISPLAY_MODE.get(self.mode, self.mode)
         try:

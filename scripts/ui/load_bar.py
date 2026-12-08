@@ -1,6 +1,8 @@
+"""Fading progress bar (e.g. for charging abilities)."""
+
 import pygame
 
-from scripts.util import draw_rounded_line
+from scripts.core.util import draw_rounded_line
 
 
 class LoadBar:
@@ -15,6 +17,7 @@ class LoadBar:
     FADE_MS = 120  # quick fade in on activate / fade out on deactivate
 
     def __init__(self, length, thickness=9):
+        """Create a bar of `length` pixels with an odd-rounded `thickness`."""
         self.length = length
         self.thickness = thickness // 2 * 2 + 1  # must be odd, same convention as HealthBar
         self.height = self.length + self.thickness
@@ -25,11 +28,13 @@ class LoadBar:
         self.lit = False  # fraction >= 1 -- mirrors HealthBar's "targeted" glow, driven by fullness instead
 
     def set_active(self, active):
+        """Show or hide the bar, starting a fade when the state changes."""
         if active != self.active:
             self.active = active
             self.last_change = pygame.time.get_ticks()
 
     def draw(self, surface, color, coords, fraction, time=None):
+        """Draw the bar at `coords`, filled to `fraction` (0-1)."""
         if time is None:
             time = pygame.time.get_ticks()
 

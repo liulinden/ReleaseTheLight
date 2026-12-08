@@ -1,10 +1,12 @@
+"""Base `Enemy` class: costumes, physics, damage and drawing."""
+
 import math
 import random
 
 import pygame
 
-from scripts.global_assets import get_asset
-from scripts.UI.health_bar import HealthBar
+from scripts.core.global_assets import get_asset
+from scripts.ui.health_bar import HealthBar
 
 enemy_attack_frames = {"1": [4, 5]}
 enemy_animation_lengths = {"1": {"spawn": 6, "walk": 7, "attack": 9}}
@@ -25,6 +27,7 @@ enemy_animations = {}
 
 
 def init():
+    """Load enemy animation frames (call after assets are loaded)."""
     global enemy_animations
     enemy_animations = {}
     for costume_id in ["1"]:
@@ -64,10 +67,12 @@ _costume_image_cache = {}
 
 
 def _snap_enemy_size(size):
+    """Round `size` to a snap step so scaled images can be shared via the cache."""
     return max(_SIZE_SNAP, int(round(size / _SIZE_SNAP) * _SIZE_SNAP))
 
 
 def _build_costume_images(costume_id, size, zoom, direction):
+    """Scale a costume's animation frames for `size`, `zoom` and `direction`."""
     imgs = {}
 
     resizedspawns = []
@@ -103,6 +108,7 @@ def _build_costume_images(costume_id, size, zoom, direction):
 
 
 def _get_costume_images(costume_id, size, zoom, direction):
+    """Return cached scaled costume images, building them on first use."""
     key = (costume_id, size, zoom, direction)
     cached = _costume_image_cache.get(key)
     if cached is None:
@@ -130,7 +136,10 @@ def prewarm_size_range(costume_id, size_min, size_max, default_zooms, loading_sc
 
 
 class Enemy:
+    """Base class for enemies spawned by nests; subclasses override behavior."""
+
     def __init__(self, default_zooms, nest, costume, color, x, y, size=50, health=500):
+        """Create an enemy of `size` and `health` at `(x, y)` belonging to `nest`."""
         self.costume_id = costume
         # snapped so live-spawned enemies reuse cached scaled images instead
         # of each triggering a fresh set of pygame.transform.scale calls
@@ -177,20 +186,24 @@ class Enemy:
             self._flash_surface[zoom] = pygame.Surface((self.size * zoom, self.size * zoom))
 
     def spawn_particles(self, _terrain):
+        """Emit particles flying from the nest to the enemy on spawn."""
         _terrain.particles.spawn_light_particles(6, self.color, self.size / 3, self.nest.x, self.nest.y, target=(self.x, self.y))
 
     def damage_particles(self, _terrain, direct):
+        """Emit hit particles; `direct` marks a direct laser hit."""
         if direct:
-            _terrain.particles.spawn_mining_particles(3, (0,0,0), self.size / 3, self.x, self.y)
+            _terrain.particles.spawn_mining_particles(3, (0, 0, 0), self.size / 3, self.x, self.y)
             _terrain.particles.spawn_spark_particles(5, self.color, self.size / 5, self.x, self.y)
         else:
             _terrain.particles.spawn_spark_particles(2, self.color, self.size / 5, self.x, self.y)
 
     def nest_death_particles(self, _terrain):
-        _terrain.particles.spawn_mining_particles(10, (0,0,0), self.size / 2, self.x, self.y)
+        """Emit particles when the enemy dies along with its nest."""
+        _terrain.particles.spawn_mining_particles(10, (0, 0, 0), self.size / 2, self.x, self.y)
         _terrain.particles.spawn_light_particles(15, self.color, self.size / 3, self.x, self.y, target=(self.nest.x, self.nest.y))
 
     def update_costume(self, frame_length, player):
+        """Advance animation, glow and tilt for one frame."""
         self.glow = max(0, self.glow - 255 / GLOW_DECAY_MS * frame_length)
         if self.tilt > 0:
             self.tilt = max(0, self.tilt - TILT_DECAY_RATE * frame_length)
@@ -220,9 +233,11 @@ class Enemy:
         # pygame.Rect rounds float assignment to the nearest int rather than flooring it,
         # which doesn't match terrain._sample_chunk's floor-based pixel grid -- floor
         # explicitly so self.rect.x/y always lands on the same pixel grid collision uses.
+        """Sync the collision rect with the enemy's position."""
         self.rect.x, self.rect.y = math.floor(self.x - self.width / 2), math.floor(self.y - self.height / 2)
 
     def draw(self, surface, frame, hitbox=False, offset_x=0, offset_y=0):
+        """Draw the enemy (or its hitbox) onto `surface`."""
         cam_x, cam_y, zoom = frame
 
         self.update_rect()
@@ -256,15 +271,18 @@ class Enemy:
             surface.blit(filt, ((self.rect.centerx - self.size / 2 - cam_x) * zoom + offset_x, (self.rect.bottom - self.size - cam_y + 5) * zoom + offset_y))
 
     def draw_health_bar(self, surface, frame, time=None, offset_x=0, offset_y=0):
+        """Draw the enemy's health bar."""
         cam_x, cam_y, zoom = frame
         self.health_bar.draw(surface, self.color, ((self.rect.centerx - cam_x) * zoom + offset_x, (self.rect.bottom - self.size - cam_y + 5) * zoom + offset_y), self.health, time)
 
     def draw_attack_hitbox(self, surface, frame, offset_x=0, offset_y=0):
         # never used
+        """Draw the current attack hitbox image for debugging."""
         cam_x, cam_y, zoom = frame
         surface.blit(self.resized_im_gs[zoom][self.facing]["attack_hitbox"], ((self.rect.centerx - self.size / 2 - cam_x) * zoom + offset_x, (self.rect.bottom - self.size - cam_y + 5) * zoom + offset_y))
 
     def deal_damage(self, damage, direct=False):
+        """Reduce health by `damage`; `direct` marks a direct laser hit."""
         if direct:
             self.glow = 255
         else:
@@ -282,6 +300,7 @@ class Enemy:
         return False
 
     def tick_damage_and_knockback(self, frame_length, _terrain, player):
+        """Apply damage and knockback from terrain circles; return True if the enemy died."""
         for knockback_circle in _terrain.knockback_circles:
             pow, x, y, r, falloff, source = knockback_circle
 
@@ -326,9 +345,11 @@ class Enemy:
                         return True
 
     def tick_gravity(self, frame_length):
+        """Apply gravity to the vertical speed."""
         self.y_speed = min(2, self.y_speed + 0.0015 * frame_length * self.gravity_multiplier)
 
     def tick_enemy_behavior(self, frame_length, player):
+        """Choose movement and mode for this frame (default walking AI)."""
         if self.mode == "walk":
             if player.y < self.y - 10 and self.on_ground and random.randint(1, 500) < frame_length:
                 self.y_speed = -0.3
@@ -354,13 +375,16 @@ class Enemy:
                 self.x_speed *= 0.993**frame_length
 
     def attempt_movement(self, frame_length, _terrain):
+        """Move horizontally and vertically, resolving collisions."""
         self.move_vertical(frame_length, _terrain)
         self.move_horizontal(frame_length, _terrain)
 
     def check_despawn(self, player):
+        """Return whether the enemy is far enough from the player to despawn."""
         return math.dist((self.x, self.y), (player.x, player.y)) > 500
 
     def handle_attack(self, player, _terrain):
+        """Hurt the player if an attack frame overlaps them."""
         if player.immunity_timer == 0 and self.mode == "attack" and self.animation_frame in self.attack_frames:
             if self.attack_collide_rect(player.rect):
                 player.immunity_timer = player.immunity_time
@@ -372,6 +396,7 @@ class Enemy:
                 player.take_enemy_hit(self.damage, _terrain)
 
     def tick(self, frame_length, _terrain, player):
+        """Advance the enemy one frame; return True if it should be removed."""
         if self.mode != "spawn":
             self.tick_gravity(frame_length)
             if self.tick_damage_and_knockback(frame_length, _terrain, player):
@@ -385,6 +410,7 @@ class Enemy:
         return False
 
     def move_horizontal(self, frame_length, _terrain):
+        """Move along x, resolving terrain collisions and slopes."""
         self.x += frame_length * self.x_speed
         self.update_rect()
         if self.colliding_with_terrain(_terrain):
@@ -408,6 +434,7 @@ class Enemy:
             self.x_speed = 0
 
     def move_vertical(self, frame_length, _terrain):
+        """Move along y, resolving terrain collisions."""
         self.on_ground = False
         self.y += frame_length * self.y_speed
         self.update_rect()
@@ -444,9 +471,11 @@ class Enemy:
             self.y_speed = 0
 
     def colliding_with_terrain(self, _terrain):
+        """Return whether the enemy's rect overlaps solid terrain."""
         return _terrain.collide_rect(self.rect)
 
     def attack_collide_rect(self, rect: pygame.Rect):
+        """Return whether the current attack hitbox overlaps `rect`."""
         rect_mask = pygame.Mask((rect.width, rect.height), fill=True)
         surface = pygame.Surface((rect.width, rect.height), flags=pygame.SRCALPHA)
         self.draw_attack_hitbox(surface, [rect.left, rect.y, 1])

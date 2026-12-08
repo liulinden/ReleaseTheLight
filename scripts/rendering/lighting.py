@@ -1,9 +1,11 @@
+"""Light gradients and mist particles drawn over the world."""
+
 import random
 from collections import OrderedDict
 
 import pygame
 
-from scripts.global_assets import get_asset
+from scripts.core.global_assets import get_asset
 
 # images loaded in init(), after the display exists
 mist_particle_im_gs = []
@@ -11,6 +13,7 @@ light_gradient = None
 
 
 def init():
+    """Load mist and light-gradient images (call after the display exists)."""
     global mist_particle_im_gs, light_gradient
     mist_particle_im_gs = []
     for i in range(5):
@@ -20,7 +23,9 @@ def init():
     # gl_present.py's load_static_textures/present -- that effect runs on
     # the GPU, not here.
 
+
 def snap_color(color, snap=8):
+    """Quantize each channel of `color` to a multiple of `snap` for cache reuse."""
     return (color[0] // snap * snap, color[1] // snap * snap, color[2] // snap * snap)
 
 
@@ -32,11 +37,15 @@ _GRADIENT_SIZE_SNAP = 20
 
 
 def _snap_gradient_size(size):
+    """Round a gradient `size` to a snap step so images can be shared."""
     return max(_GRADIENT_SIZE_SNAP, int(round(size / _GRADIENT_SIZE_SNAP) * _GRADIENT_SIZE_SNAP))
 
 
 class Lighting:
+    """Draws colored light gradients and owns the active mist particles."""
+
     def __init__(self, default_zooms=(0.1, 2)):
+        """Pre-scale light and mist images for each zoom in `default_zooms`."""
         self.particles = []
         self.default_zooms = default_zooms
         self.resized_light_im_gs = {}
@@ -56,24 +65,26 @@ class Lighting:
             self._get_gradient_lookup(size)
 
     def _get_gradient_lookup(self, size):
+        """Return per-zoom gradient images for the snapped `size`."""
         size = _snap_gradient_size(size)
         if size not in self._gradient_size_cache:
-            self._gradient_size_cache[size] = {
-                zoom: pygame.transform.smoothscale(light_gradient, (max(1, int(zoom * size)), max(1, int(zoom * size)))) for zoom in self.default_zooms
-            }
+            self._gradient_size_cache[size] = {zoom: pygame.transform.smoothscale(light_gradient, (max(1, int(zoom * size)), max(1, int(zoom * size)))) for zoom in self.default_zooms}
         return self._gradient_size_cache[size]
 
     def add_mist_particle(self, x, y, color=(255, 255, 255)):
+        """Spawn a mist particle of `color` at `(x, y)`."""
         mist_list = self.resized_light_im_gs["particles_mist"]
         new_particle = MistParticle(x, y, mist_list[random.randint(0, len(mist_list) - 1)], color)
         self.particles.append(new_particle)
 
     def tick_effects(self, frame_length):
+        """Advance mist particles, removing finished ones."""
         for i in range(len(self.particles) - 1, -1, -1):
             if self.particles[i].tick(frame_length) == "end":
                 del self.particles[i]
 
     def draw_gradient(self, surface: pygame.Surface, frame, color, x, y, size=400, darken=60 / 255, offset_x=0, offset_y=0):
+        """Draw a light gradient of `color` centered at `(x, y)` onto `surface`."""
         left, top, zoom = frame
 
         img_lookup = self._get_gradient_lookup(size)
@@ -88,11 +99,16 @@ class Lighting:
         )
 
     def draw_effects(self, surface: pygame.Surface, frame, offset_x=0, offset_y=0):
+        """Draw all mist particles onto `surface`."""
         for particle in self.particles:
             particle.draw(surface, frame, offset_x=offset_x, offset_y=offset_y)
 
+
 class MistParticle:
+    """A drifting, fading mist sprite."""
+
     def __init__(self, x, y, imgs, color=(255, 255, 255)):
+        """Create a mist particle at `(x, y)` using shared base `imgs`."""
         self.color = color
         self.base_imgs = imgs  # shared, untinted source images -- no per-particle copies
         self.x_speed = (random.random() - 0.5) / 12
@@ -104,6 +120,7 @@ class MistParticle:
         self.fade_in = 0
 
     def tick(self, frame_length):
+        """Advance the particle; return "end" when it has expired."""
         self.life_time -= frame_length / 3
         if self.life_time < 0:
             return "end"
@@ -117,6 +134,7 @@ class MistParticle:
             self.fade_in += 0.02 * frame_length / 16
 
     def draw(self, surface: pygame.Surface, frame, offset_x=0, offset_y=0):
+        """Draw the particle with its current tint and opacity."""
         left, top, zoom = frame
         base_img = self.base_imgs[zoom]
         dimensions = (base_img.get_width(), base_img.get_height())
@@ -135,6 +153,7 @@ _DARKEN_SNAP_STEPS = 16
 
 
 def _snap_darken(darken):
+    """Clamp `darken` to 0-1 and quantize it for cache reuse."""
     darken = max(0.0, min(1.0, darken))
     return round(darken * _DARKEN_SNAP_STEPS) / _DARKEN_SNAP_STEPS
 
@@ -151,6 +170,7 @@ class GradientCache:
 
     @classmethod
     def get_premul(cls, img_lookup: dict, zoom, color: tuple, darken: float) -> pygame.Surface:
+        """Return the cached pre-multiplied gradient for `color`, `darken` and `zoom`."""
         color = snap_color(color)
         darken = _snap_darken(darken)
         cache_key = (id(img_lookup), color, darken)
@@ -180,7 +200,10 @@ class GradientCache:
             surf = premul
         return surf
 
+
 class MistParticleCache:
+    """LRU cache of tinted, alpha-bucketed mist images."""
+
     MAX_COLORS = 20
     ALPHA_STEP = 4
 
@@ -188,6 +211,7 @@ class MistParticleCache:
 
     @classmethod
     def get_premul(cls, base_imgs: dict, color: tuple, zoom, alpha: int) -> pygame.Surface:
+        """Return the cached tinted mist image for `color`, `zoom` and `alpha`."""
         alpha_bucket = max(0, min(255, (alpha // cls.ALPHA_STEP) * cls.ALPHA_STEP))
         color = snap_color(color)
 
@@ -217,5 +241,3 @@ class MistParticleCache:
             color_entry[key] = premul
             surf = premul
         return surf
-
-

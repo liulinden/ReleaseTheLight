@@ -1,3 +1,5 @@
+"""Loading screen shown in a separate process while the game loads."""
+
 import multiprocessing
 import time
 from multiprocessing import synchronize
@@ -5,20 +7,27 @@ from multiprocessing import synchronize
 import pygame
 
 import config as config
-from scripts.asset_manager import AssetManager
+from scripts.core.asset_manager import AssetManager
 
 FPS = 24  # double animation time
 
 
 class UserQuitDuringLoadingError(Exception):
+    """Raised when the user closes the window while loading."""
+
     pass
 
 
 class LoadingScreen:
+    """Progress reporting for startup, rendered in its own process.
+
+    In dummy mode progress is just printed to the console.
+    """
+
     assets = AssetManager("loading_assets", use_cache=True)
 
     def __init__(self, *, _queue: multiprocessing.Queue = None, _has_quit_event: synchronize.Event = None, start_progress=0.0, end_progress=1.0, dev_mode=False, dummy_mode=False) -> None:
-
+        """Configure the screen; `start_progress`/`end_progress` bound this instance's slice of the bar."""
         self.start_progress = start_progress
         self.end_progress = end_progress
         self.dev_mode = dev_mode
@@ -35,9 +44,11 @@ class LoadingScreen:
             self.has_quit_event = _has_quit_event
 
     def _interpolate_progress(self, progress: float) -> float:
+        """Map a 0-1 sub-progress into this instance's slice of the overall bar."""
         return self.start_progress + (self.end_progress - self.start_progress) * progress
 
     def put(self, progress: float, msg: str = "") -> None:
+        """Report `progress` (0-1 within this slice) with an optional message."""
         if self.dummy_mode:
             print(f"Loading {self._interpolate_progress(progress):.1%}: {msg}")
             return
@@ -46,19 +57,23 @@ class LoadingScreen:
         self.queue.put((self._interpolate_progress(progress), msg))
 
     def is_quit(self) -> bool:
+        """Return whether the user asked to quit while loading."""
         if self.dummy_mode:
             return False
         return self.has_quit_event.is_set()
 
     def subsection(self, start_at, end_at) -> "LoadingScreen":
+        """Return a child screen covering `start_at`-`end_at` of this slice."""
         start_at = self._interpolate_progress(start_at)
         end_at = self._interpolate_progress(end_at)
         return LoadingScreen(_queue=self.queue, _has_quit_event=self.has_quit_event, start_progress=start_at, end_progress=end_at, dev_mode=self.dev_mode, dummy_mode=self.dummy_mode)
 
     def subsections(self, *subsections: float) -> list["LoadingScreen"]:
+        """Split this slice into child screens starting at each given fraction."""
         return [self.subsection(start_at, end_at) for start_at, end_at in zip(subsections, subsections[1:] + (1.0,), strict=True)]
 
     def run(self):
+        """Open the loading window and run its loop (blocking)."""
         if self.dummy_mode:
             print("Loading screen is in dummy mode. Skipping run.")
             return
@@ -76,7 +91,7 @@ class LoadingScreen:
         pygame.quit()
 
     def _run(self, surface: pygame.Surface) -> bool:
-
+        """Draw the spinner and bar onto `surface` until loading finishes."""
         LoadingScreen.assets.load()
 
         clock = pygame.time.Clock()
@@ -147,7 +162,10 @@ class LoadingScreen:
 
 
 class TitleSpinner(pygame.sprite.Sprite):
+    """Animated title graphic cycling through frames."""
+
     def __init__(self, width: int, fps: int) -> None:
+        """Load and scale spinner frames to `width` and set the frame rate."""
         super().__init__()
 
         self.frames: list[pygame.Surface] = []
@@ -165,9 +183,11 @@ class TitleSpinner(pygame.sprite.Sprite):
         self.set_fps(fps)
 
     def set_fps(self, fps: int) -> None:
+        """Set the animation speed in frames per second."""
         self.frame_duration = 1000 // fps
 
     def update(self) -> None:
+        """Advance to the next frame when enough time has passed."""
         current_time = pygame.time.get_ticks()
         if current_time - self.previous_time >= self.frame_duration:
             self.previous_time = current_time
@@ -176,7 +196,10 @@ class TitleSpinner(pygame.sprite.Sprite):
 
 
 class LoadingBar(pygame.sprite.Sprite):
+    """Smoothly animated progress bar."""
+
     def __init__(self, size: tuple[int, int], percentage_per_second: float = 1) -> None:
+        """Create a bar of `size` filling at most `percentage_per_second` per second."""
         super().__init__()
 
         self.image = pygame.Surface(size, pygame.SRCALPHA)
@@ -187,21 +210,25 @@ class LoadingBar(pygame.sprite.Sprite):
         self.set_percentage_per_second(percentage_per_second)
 
     def set_percentage_per_second(self, percentage_per_second: float) -> None:
+        """Set the maximum fill speed."""
         self.max_progress_change_per_frame = percentage_per_second / FPS
 
     def set_progress(self, progress: float, force_display: bool = False) -> None:
+        """Set the target progress; `force_display` skips the animation."""
         self.progress = progress
         if force_display:
             self.displayed_progress = progress
 
     def get_progress(self) -> float:
+        """Return the target progress."""
         return self.progress
 
     def get_display_progress(self) -> float:
+        """Return the currently displayed (animated) progress."""
         return self.displayed_progress
 
     def update(self) -> None:
-
+        """Advance the animation and redraw the bar image."""
         self.displayed_progress = min(self.progress, self.displayed_progress + self.max_progress_change_per_frame)
 
         outer_rect = self.image.get_rect()
@@ -214,7 +241,10 @@ class LoadingBar(pygame.sprite.Sprite):
 
 
 class GradientSurface(pygame.sprite.Sprite):
+    """Square gradient backdrop sprite for the loading screen."""
+
     def __init__(self, size: int) -> None:
+        """Load and scale the gradient to `size` pixels."""
         super().__init__()
 
         self.image = LoadingScreen.assets.get("gradient_loading")

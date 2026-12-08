@@ -1,19 +1,27 @@
+"""On-screen prompts for interactable objects (hold-to-activate key hints)."""
+
 import math
 
 import pygame
 
-from scripts.util import safe_append, safe_remove
+from scripts.core.util import safe_append, safe_remove
 
 
 def init():
+    """Create the shared font (call after pygame's font module is ready)."""
     InteractionDisplay.font = pygame.font.SysFont("maiandragd", InteractionDisplay.font_size)
 
+
 class InteractionDisplayManager:
+    """Tracks which interaction prompts are visible and which one is active."""
+
     def __init__(self):
+        """Create empty display lists."""
         self.on_screen_displays = []
         self.in_range_displays = []
 
     def tick(self, frame_length, keys_down):
+        """Update all visible prompts; the most recently in-range one is active."""
         active_display = None
         if self.in_range_displays:
             active_display = self.in_range_displays[-1]
@@ -21,22 +29,27 @@ class InteractionDisplayManager:
             display.tick(frame_length, display is active_display, keys_down)
 
     def draw(self, surface, frame, time=None, offset_x=0, offset_y=0):
+        """Draw visible prompts, dropping those that finished fading out."""
         for i in range(len(self.on_screen_displays) - 1, -1, -1):
             display = self.on_screen_displays[i]
             if not (display.draw(surface, frame, time=time, offset_x=offset_x, offset_y=offset_y) or display in self.in_range_displays):
                 self.on_screen_displays.remove(display)
 
     def display_in_range(self, display):
+        """Register `display` as visible and in range of the player."""
         safe_append(self.in_range_displays, display)
         safe_append(self.on_screen_displays, display)
 
     def display_out_range(self, display, complete=False):
+        """Mark `display` as out of range; `complete` is True if it was finished."""
         safe_remove(self.in_range_displays, display)
         if not complete:
             display.post_active = False
 
 
 class InteractionDisplay:
+    """A single key-hint prompt with a progress ring."""
+
     font = None
     font_size = 16
     outline_thickness = 1
@@ -44,6 +57,7 @@ class InteractionDisplay:
     cached_displays = {}
 
     def __init__(self, coords, display, color=(255, 255, 255), align="centered"):  # text is tuple of str and pygame key objects - e.g. ("Hold", pygame.K_e, "to drain")
+        """Create a prompt at `coords` showing `display` in `color`."""
         self.x, self.y = coords
         self.color = color
         self.align = align
@@ -91,9 +105,11 @@ class InteractionDisplay:
         self.key_released = False
 
     def update_coordinates(self, coords):
+        """Move the prompt to `coords`."""
         self.x, self.y = coords
 
     def tick(self, frame_length, primary, keys_down):
+        """Advance the prompt's state given the pressed keys."""
         if primary:
             self.active = True
             for circle in self.circles:
@@ -120,6 +136,7 @@ class InteractionDisplay:
             self.rise += (0 - self.rise) * frame_length / 300
 
     def draw(self, surface, frame, time=None, offset_x=0, offset_y=0):
+        """Draw the prompt onto `surface`."""
         if self.opacity > 0:
             left, top, zoom = frame
             if self.align == "screen":

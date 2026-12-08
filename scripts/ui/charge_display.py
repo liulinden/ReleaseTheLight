@@ -1,9 +1,11 @@
+"""Heads-up display showing the player's charge levels."""
+
 import math
 
 import pygame
 
-from scripts.global_assets import get_asset
-from scripts.util import charges_to_color, multiply_tuple, polar_to_rect
+from scripts.core.global_assets import get_asset
+from scripts.core.util import charges_to_color, multiply_tuple, polar_to_rect
 
 charge_icon = None
 light_gradient = None
@@ -18,6 +20,7 @@ charge_icon_size = display_size * 0.62
 
 
 def init():
+    """Load and scale the display's image assets (call after assets are loaded)."""
     global charge_icon, light_gradient, chargeColors, cell_imgs
 
     charge_icon = pygame.transform.scale(get_asset("UI_charge_icon"), (charge_icon_size, charge_icon_size))
@@ -32,27 +35,33 @@ charge_tuples = {"white": (1, 0, 0), "blue": (0, 1, 0), "red": (0, 0, 1)}
 
 
 def draw_line_from_center(surface, color, center, angle, r1, r2, thickness):
+    """Draw a line between two radii along `angle` around `center`."""
     pygame.draw.line(surface, color, polar_to_rect(r1, -angle, center), polar_to_rect(r2, -angle, center), thickness)
 
 
 def get_diamond_points(center, angle):
-    return (polar_to_rect(display_size * 0.43, angle - math.pi * 0.5, center),
-            polar_to_rect(display_size * 0.5, angle - math.pi * 0.53, center),
-            polar_to_rect(display_size * 0.59, angle - math.pi * 0.5, center),
-            polar_to_rect(display_size * 0.5, angle - math.pi * 0.47, center),)
+    """Return the polygon points of a diamond-shaped marker at `angle`."""
+    return (
+        polar_to_rect(display_size * 0.43, angle - math.pi * 0.5, center),
+        polar_to_rect(display_size * 0.5, angle - math.pi * 0.53, center),
+        polar_to_rect(display_size * 0.59, angle - math.pi * 0.5, center),
+        polar_to_rect(display_size * 0.5, angle - math.pi * 0.47, center),
+    )
 
 
 def get_outer_triangle_points(center, angle):
-    return (polar_to_rect(display_size * 0.57, angle - math.pi * 0.5, center),
-            polar_to_rect(display_size * 0.5, angle - math.pi * 0.52, center),
-            polar_to_rect(display_size * 0.5, angle - math.pi * 0.48, center))
+    """Return the polygon points of the outer triangle marker at `angle`."""
+    return (polar_to_rect(display_size * 0.57, angle - math.pi * 0.5, center), polar_to_rect(display_size * 0.5, angle - math.pi * 0.52, center), polar_to_rect(display_size * 0.5, angle - math.pi * 0.48, center))
 
 
 order_charges = {"white": (["white", "blue", "red"], []), "blue": (["blue", "white"], ["red"]), "red": (["red", "white"], ["blue"])}
 
 
 class ChargeDisplay:
+    """Rotating on-screen indicator of the player's charge cells."""
+
     def __init__(self):
+        """Initialize animation state and image caches."""
         self.rotation = 0
         self.rotation_goal = 1
         self.scale = 90
@@ -77,6 +86,7 @@ class ChargeDisplay:
         self.n_cells = 0
 
     def update(self, fps, player):
+        """Advance animation and read charge values from `player` for one frame."""
         frame_length = 1000 / fps
 
         self.animation_timer = (self.animation_timer + frame_length) % (1000 / animation_fps * 5)
@@ -150,7 +160,7 @@ class ChargeDisplay:
             self.filters[color] = (self.filters[color] + diff / 150 * frame_length) % (2 * math.pi)
 
     def draw(self, surface):
-
+        """Draw the display onto `surface`."""
         transformed_icon = pygame.transform.rotate(pygame.transform.scale(charge_icon, (charge_icon_size * self.scale / 100, charge_icon_size * self.scale / 100)), -self.rotation * (360))
         charge_surface = pygame.Surface(transformed_icon.get_size(), flags=pygame.SRCALPHA)
         cx = tl_x + display_size / 2
@@ -224,7 +234,6 @@ class ChargeDisplay:
         # threshold indicator
         pygame.draw.circle(surface, self.color, polar_to_rect(display_size * 0.5 + 5, -math.pi * (1 / 2 - 2 * (200 / 500)), (cx, cy)), 6, 3)
 
-
         pygame.draw.polygon(surface, filter_colors[self.filter_type], get_diamond_points((cx, cy), self.filters[self.filter_type]))
         pygame.draw.polygon(surface, (0, 0, 0), get_diamond_points((cx, cy), self.filters[self.filter_type]), 3)
 
@@ -297,12 +306,14 @@ class ChargeDisplay:
         """
 
     def get_cell_img(self, img, angle):
+        """Return a cached rotated cell image and its size."""
         if (img, angle) not in self.cell_imgs_cache:
             rotated_img = pygame.transform.rotate(cell_imgs[img], angle)
             self.cell_imgs_cache[(img, angle)] = (rotated_img, rotated_img.get_size())
         return self.cell_imgs_cache[(img, angle)]
 
     def get_scratch_surface(self, size, alpha=False):
+        """Return a reusable scratch surface of `size`, creating it on first use."""
         if (size, alpha) not in self.scratch_surfaces:
             if alpha:
                 self.scratch_surfaces[(size, alpha)] = pygame.Surface(size, pygame.SRCALPHA)

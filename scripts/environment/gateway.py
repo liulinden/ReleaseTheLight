@@ -1,11 +1,13 @@
+"""Gateways: tiled barriers between layers that open as the player progresses."""
+
 import math
 
 import pygame
 
 from config import CHUNK_SIZE
-from scripts.global_assets import get_asset
-from scripts.structures.structure import Structure
-from scripts.UI import HealthBar
+from scripts.core.global_assets import get_asset
+from scripts.environment.structures.structure import Structure
+from scripts.ui.health_bar import HealthBar
 
 # ---------------------------------------------------------------------------
 # Gateway Y positions — one per boundary between layers.
@@ -21,6 +23,7 @@ gateway_hitbox_imgs = {}  # keyed by tile type + state
 
 
 def init():
+    """Load gateway images and hitboxes (call after assets are loaded)."""
     global gateway_imgs, gateway_hitbox_imgs
 
     # corridor
@@ -58,6 +61,7 @@ class GatewayTile(Structure):
     """Single tile in a gateway row. Width and height = visual_chunk_size."""
 
     def __init__(self, tile_x, tile_y, tile_size, default_zooms):
+        """Create a tile of `tile_size` whose top-left corner is `(tile_x, tile_y)`."""
         super().__init__(tile_x + tile_size / 2, tile_y + tile_size / 2, tile_size, tile_size, default_zooms)
         self.tile_size = tile_size
         self.tile_left = tile_x
@@ -68,6 +72,7 @@ class GatewayTile(Structure):
         self._back_surfs = {}
 
     def _scaled_img(self, img, zoom):
+        """Return `img` scaled to the tile size at `zoom`, using a shared cache."""
         size = int(self.tile_size * zoom)
         name = (id(img), size)
         if name not in _scaled_img__cache:
@@ -75,31 +80,39 @@ class GatewayTile(Structure):
         return _scaled_img__cache[name]
 
     def get_hitbox_surface(self, zoom):
+        """Return the tile's hitbox surface for `zoom`."""
         return self._hitbox_surfs.get(zoom)
 
     def draw(self, surface, frame, offset_x=0, offset_y=0):
+        """Draw the tile's front surface."""
         left, top, zoom = frame
         surf = self._front_surfs.get(zoom)
         if surf:
             surface.blit(surf, ((self.tile_left - left) * zoom + offset_x, (self.tile_top - top) * zoom + offset_y))
 
     def draw_back(self, surface, frame, offset_x=0, offset_y=0):
+        """Draw the tile's back surface."""
         left, top, zoom = frame
         surf = self._back_surfs.get(zoom)
         if surf:
             surface.blit(surf, ((self.tile_left - left) * zoom + offset_x, (self.tile_top - top) * zoom + offset_y))
 
     def tick(self, frame_length, terrain, player):
+        """Advance the tile one frame; the base tile does nothing."""
         return False
 
 
 class CorridorTile(GatewayTile):
+    """Gateway tile for corridor segments between gateways."""
+
     def __init__(self, tile_x, tile_y, tile_size, default_zooms, opened=False):
+        """Create a corridor tile, optionally already open."""
         super().__init__(tile_x, tile_y, tile_size, default_zooms)
         self.opened = opened
         self._build_surfaces()
 
     def _build_surfaces(self):
+        """Build per-zoom hitbox and visual surfaces for the current state."""
         state = "opened" if self.opened else "closed"
         for zoom in self.default_zooms:
             self._hitbox_surfs[zoom] = self._scaled_img(gateway_hitbox_imgs["corridor"], zoom)
@@ -107,6 +120,7 @@ class CorridorTile(GatewayTile):
             self._back_surfs[zoom] = self._scaled_img(gateway_imgs["corridorback"], zoom)
 
     def open(self):
+        """Open the tile and rebuild its surfaces."""
         if not self.opened:
             self.opened = True
             self._build_surfaces()
@@ -116,11 +130,13 @@ class ExitTile(GatewayTile):
     """Exit hitbox never changes — always solid regardless of gateway state."""
 
     def __init__(self, tile_x, tile_y, tile_size, default_zooms, opened=False):
+        """Create an exit tile, optionally already open."""
         super().__init__(tile_x, tile_y, tile_size, default_zooms)
         self.opened = opened
         self._build_surfaces()
 
     def _build_surfaces(self):
+        """Build per-zoom hitbox and visual surfaces for the current state."""
         state = "opened" if self.opened else "closed"
         for zoom in self.default_zooms:
             self._hitbox_surfs[zoom] = self._scaled_img(gateway_hitbox_imgs["exit"], zoom)
@@ -128,6 +144,7 @@ class ExitTile(GatewayTile):
             self._back_surfs[zoom] = self._scaled_img(gateway_imgs["exitback"], zoom)
 
     def open(self):
+        """Open the tile and rebuild its surfaces."""
         if not self.opened:
             self.opened = True
             self._build_surfaces()
@@ -141,6 +158,7 @@ class EntryTile(GatewayTile):
     STAGE_THRESHOLDS = [0.0, 0.01, 0.5, 1.0]
 
     def __init__(self, tile_x, tile_y, tile_size, default_zooms, max_charge, opened=False):
+        """Create an entry tile that must be charged to `max_charge` to open."""
         super().__init__(tile_x, tile_y, tile_size, default_zooms)
         self.max_charge = max_charge
         self.charge = 0.0
@@ -155,6 +173,7 @@ class EntryTile(GatewayTile):
         self.health_bar = HealthBar(self.max_charge)
 
     def _build_surfaces(self):
+        """Build per-zoom hitbox and visual surfaces for the current state."""
         for zoom in self.default_zooms:
             if self.opened:
                 self._hitbox_surfs[zoom] = self._scaled_img(gateway_hitbox_imgs["entryopened"], zoom)
@@ -190,11 +209,13 @@ class EntryTile(GatewayTile):
         return self.charge >= self.max_charge
 
     def open(self):
+        """Open the tile and rebuild its surfaces."""
         if not self.opened:
             self.opened = True
             self._build_surfaces()
 
     def draw_health_bar(self, surface, frame, time=None, offset_x=0, offset_y=0):
+        """Draw the tile's charge/health bar."""
         cam_x, cam_y, zoom = frame
         self.health_bar.draw(surface, (255, 255, 255), ((self.x - cam_x + 40) * zoom + offset_x, (self.top - cam_y) * zoom + offset_y), self.charge, time)
 
@@ -210,6 +231,7 @@ class Gateway:
     Entry positions and exit positions are supplied at construction time."""
 
     def __init__(self, gateway_index, world_width, tile_size, default_zooms, entry_columns, exit_columns, max_charge_per_entry):
+        """Create the tiles for gateway `gateway_index` across the world width."""
         self.gateway_index = gateway_index
         self.y = GATEWAY_Y_POSITIONS[gateway_index]
         self.tile_size = tile_size
@@ -248,6 +270,7 @@ class Gateway:
         return False
 
     def _unlock(self, terrain):
+        """Open every tile and rebuild the affected chunk hitboxes in `terrain`."""
         self.unlocked = True
         for tile in self.tiles:
             tile.open()
@@ -262,6 +285,7 @@ class Gateway:
         return self.y if not self.unlocked else None
 
     def draw(self, surface, frame, offset_x=0, offset_y=0):
+        """Draw the front surfaces of tiles in view."""
         left, top, zoom = frame
         w = surface.get_width()
         # cull tiles outside view
@@ -272,6 +296,7 @@ class Gateway:
                 tile.draw(surface, frame, offset_x=offset_x, offset_y=offset_y)
 
     def draw_back(self, surface, frame, offset_x=0, offset_y=0):
+        """Draw the back surfaces of tiles in view."""
         left, top, zoom = frame
         w = surface.get_width()
         view_left = left - self.tile_size

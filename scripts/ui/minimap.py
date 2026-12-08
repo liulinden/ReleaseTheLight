@@ -1,3 +1,5 @@
+"""Circular minimap showing nearby nests (currently unused)."""
+
 import pygame
 
 # from terrain import Terrain
@@ -9,20 +11,26 @@ scale = display_size / (minimap_r * 2)
 
 
 def map_coordinates(coords, reference, map_center=(0, 0)):
+    """Convert world `coords` to minimap coordinates relative to `reference`."""
     return (coords[0] - reference[0]) * scale + map_center[0], (coords[1] - reference[1]) * scale + map_center[1]
 
 
 class Minimap:
+    """Minimap centered on the player."""
+
     def __init__(self, world_width, world_height):
+        """Create a minimap for a world of the given dimensions."""
         self.player_x, self.player_y = 0, 0
         self.nests = []
         self.world_width, self.world_height = world_width, world_height
 
     def update(self, player, terrain):
+        """Refresh player position and nearby nests from `player` and `terrain`."""
         self.player_x, self.player_y = player.x, player.y
         self.nests = terrain._nests_touching_rect(pygame.Rect(self.player_x - minimap_r, self.player_y - minimap_r, minimap_r * 2, minimap_r * 2))
 
     def draw(self, surface: pygame.Surface, color):
+        """Draw the minimap onto `surface` in `color`."""
         h = surface.get_height()
         left = margin_x
         top = h - display_size - margin_y

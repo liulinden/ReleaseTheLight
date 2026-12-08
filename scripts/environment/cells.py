@@ -1,11 +1,13 @@
+"""Charge cells: collectible physics objects that store player charge."""
+
 import math
 
 import pygame
 
-import scripts.laser_properties as laser_properties
-from scripts.global_assets import get_asset
-from scripts.UI.interaction_display import InteractionDisplay
-from scripts.util import ImageCache, about_equal, charges_to_color, dist, normalize_1d
+import scripts.entities.laser_properties as laser_properties
+from scripts.core.global_assets import get_asset
+from scripts.core.util import ImageCache, about_equal, charges_to_color, dist, normalize_1d
+from scripts.ui.interaction_display import InteractionDisplay
 
 CELL_CHARGE_CAPACITY = 25  # matches player.CELL_CHARGE_COST -- a thrown cell always holds exactly this much
 
@@ -23,12 +25,14 @@ NUDGE_STRENGTH = 0.00003  # a continuous, gentle force -- not rigid-body physics
 
 
 def validate_cell_coords(_terrain, coords):
+    """Return whether a cell can be placed at `coords` without hitting terrain."""
     x, y = coords
     rect = pygame.Rect(x - Cell.width / 2, y - Cell.height / 2, Cell.width, Cell.height)
     return not _terrain.collide_rect(rect)
 
 
 def init():
+    """Load cell images (call after assets are loaded)."""
     global cell_imgs
     cell_imgs = {
         "shell": get_asset("cell_basic_shell"),
@@ -37,12 +41,15 @@ def init():
 
 
 class Cell:
+    """A physical cell holding charge that the player can pick up or explode."""
+
     width = 10
     height = 18
     size = 30
     cell_imgs_cache = ImageCache()
 
     def __init__(self, default_zooms, coords, velocities, charges=None, filter_type="white"):
+        """Create a cell at `coords` with `velocities` and optional `charges`."""
         self.w = Cell.width
         self.h = Cell.height
         self.size = Cell.size
@@ -83,6 +90,7 @@ class Cell:
         # the cell's 25-charge pool up to a full 500 (set_laser_attributes' own max_charge
         # convention, matching how the player's own laser_attributes are computed) so the
         # interpolation reads as fully charged in whichever color(s) the cell was holding
+        """Release the cell's charge as an explosion at `(x, y)`."""
         scale = 500 / CELL_CHARGE_CAPACITY
         normalized_charges = {color: amount * scale for color, amount in self.charges.items()}
 
@@ -107,6 +115,7 @@ class Cell:
         _terrain.particles.spawn_pulse_particle(self.color, attrs.kb_range, x, y)
 
     def tick_knockback(self, frame_length, _terrain, player):
+        """Apply knockback circles to the cell; return whether it was affected."""
         affected = False
         for knockback_circle in _terrain.knockback_circles:
             pow, x, y, r, falloff, source = knockback_circle
@@ -132,9 +141,11 @@ class Cell:
         return affected
 
     def tick_gravity(self, frame_length):
+        """Apply gravity to the vertical speed."""
         self.y_speed = min(2, self.y_speed + 0.0015 * frame_length)
 
     def _find_clearance(self, _terrain, vx, vy, max_wiggle=2):
+        """Search for a nearby non-colliding offset along the movement's tangent."""
         speed = dist(vx, vy)
         if speed == 0:
             tx, ty = 0, 1  # arbitrary tangent, doesn't matter if not moving
@@ -156,6 +167,7 @@ class Cell:
         return False
 
     def attempt_movement(self, frame_length, _terrain):
+        """Move with bounce, friction and drag, resolving terrain collisions."""
         elasticity = 0.4
         friction = 0.97
         drag = 0.993
@@ -263,6 +275,7 @@ class Cell:
         # gentle continuous repulsion (not a one-shot impulse, so it's correctly
         # scaled by frame_length, unlike the knockback circles above) -- just enough
         # to keep cells from visibly stacking on top of the player/enemies/each other
+        """Push the cell away from overlapping dynamic objects."""
         for ox, oy, obj in dynamic_objects:
             if obj is self:
                 continue
@@ -276,6 +289,7 @@ class Cell:
                 self.y_speed += dy / d * push
 
     def tick(self, frame_length, _terrain, player, dynamic_objects=()):
+        """Advance the cell one frame."""
         self.animation_timer = (self.animation_timer + frame_length) % (1000 / animation_fps * 5)
         self.frame = math.floor(self.animation_timer / (1000 / animation_fps)) + 1
         if self.tick_knockback(frame_length, _terrain, player) or self.frames_since_moved <= 2:
@@ -297,12 +311,15 @@ class Cell:
         # which doesn't match terrain._sample_chunk's floor-based pixel grid (or the
         # floor-based boundary math in attempt_movement's substep loop) -- floor explicitly
         # so self.rect.x/y always lands on the same pixel grid the rest of collision uses.
+        """Sync the collision rect with the cell's position."""
         self.rect.x, self.rect.y = math.floor(self.x - self.w / 2), math.floor(self.y - self.h / 2)
 
     def colliding_with_terrain(self, _terrain):
+        """Return whether the cell's rect overlaps solid terrain."""
         return _terrain.collide_rect(self.rect)
 
     def draw(self, surface, frame, hitbox=False, offset_x=0, offset_y=0):
+        """Draw the cell (or its hitbox) onto `surface`."""
         cam_x, cam_y, zoom = frame
 
         self.update_rect()
@@ -325,6 +342,7 @@ class Cell:
             surface.blit(filt, dest)
 
     def within_interaction_radius(self, coords):
+        """Return whether `coords` is close enough to interact with the cell."""
         x, y = coords
         radius = 50
         dx = x - self.x
@@ -332,6 +350,7 @@ class Cell:
         return dist(dx, dy) < radius
 
     def close(self, window_size, frame):
+        """Return whether the cell is near enough to the screen to be simulated."""
         left, top, zoom = frame
         w_width, w_height = window_size
         x_margin = min(500, w_width / zoom / 2 + self.r)

@@ -1,12 +1,21 @@
+"""Fading health bar drawn above damageable entities."""
+
 import pygame
 
-from scripts.util import draw_rounded_line
+from scripts.core.util import draw_rounded_line
 
 
 class HealthBar:
+    """Health bar that fades in when triggered and fades out afterwards.
+
+    The class attribute `targeted` holds the bar directly targeted by the
+    player, if any.
+    """
+
     targeted = None
 
     def __init__(self, max_health, thickness=9):
+        """Create a bar for `max_health` points with an odd-rounded `thickness`."""
         self.last_triggered = 0
         self.max_health = max_health
         self.thickness = thickness // 2 * 2 + 1  # thickness must be odd
@@ -15,11 +24,13 @@ class HealthBar:
         self.surface = pygame.Surface((self.width, self.thickness), pygame.SRCALPHA)
 
     def trigger(self, direct=False):
+        """Make the bar visible; `direct` marks it as the player's current target."""
         self.last_triggered = pygame.time.get_ticks()
         if direct:
             HealthBar.targeted = self
 
     def draw(self, surface, color, coords, health, time=None):
+        """Draw the bar at `coords` showing `health`, fading with time since triggered."""
         if time is None:
             time = pygame.time.get_ticks()
         opacity = max(0, 255 - (time - self.last_triggered - 500) / 2)

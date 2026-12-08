@@ -1,16 +1,21 @@
+"""Bouncer enemy that hops toward the player."""
+
 import math
 import random
 
-from scripts.enemies._enemy import Enemy
-from scripts.util import dist, normalize_1d
+from scripts.core.util import dist, normalize_1d
+from scripts.entities.enemies._enemy import Enemy
 
 
 class Bouncer(Enemy):
+    """Enemy that bounces around instead of walking."""
+
     size_range = (20, 40)
     costume = "1"
     health_factor = 0.05
 
     def __init__(self, default_zooms, nest, color, size, nest_health, x, y):
+        """Create a bouncer scaled from its nest's health."""
         super().__init__(default_zooms, nest, Bouncer.costume, color, x, y, size, nest_health * Bouncer.health_factor * size / Bouncer.size_range[1])
         self.knockback = 0.3
         self.damage = nest_health * 0.5
@@ -20,6 +25,7 @@ class Bouncer(Enemy):
         self.elasticity = 1  # independent of cells.py's elasticity -- bouncer stays fully elastic, no friction/drag
 
     def attempt_movement(self, frame_length, _terrain):
+        """Move with bounce physics, resolving terrain collisions."""
         self.on_ground = False
 
         self.update_rect()
@@ -106,6 +112,7 @@ class Bouncer(Enemy):
         self.x_speed, self.y_speed = vx, vy
 
     def tick_enemy_behavior(self, frame_length, player):
+        """Choose when to hop and in which direction."""
         if self.mode == "walk":
             if abs(player.x - self.x) > self.size / 2 or abs(player.y - self.y) > self.size / 2:
                 if self.on_ground and random.randint(1, 50) < frame_length:

@@ -1,14 +1,19 @@
+"""Basic flying enemy."""
+
 import random
 
-from scripts.enemies._enemy import Enemy
+from scripts.entities.enemies._enemy import Enemy
 
 
 class BasicFlying(Enemy):
+    """Enemy that flies toward the player."""
+
     size_range = (20, 50)
     costume = "1"
     health_factor = 0.2
 
     def __init__(self, default_zooms, nest, color, size, nest_health, x, y):
+        """Create a flying enemy scaled from its nest's health."""
         super().__init__(default_zooms, nest, BasicFlying.costume, color, x, y, size, nest_health * BasicFlying.health_factor * size / BasicFlying.size_range[1])
         self.knockback = 0.1
         self.speed = 1.5
@@ -16,6 +21,7 @@ class BasicFlying(Enemy):
         self.gravity_multiplier = 0
 
     def tick_enemy_behavior(self, frame_length, player):
+        """Steer toward the player while flying."""
         if self.mode == "walk":
             if abs(player.x - self.x) > self.size / 2 or abs(player.y - self.y) > self.size / 2:
                 rand = random.randint(0, 3)

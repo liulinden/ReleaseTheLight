@@ -1,3 +1,5 @@
+"""The player's laser beam: geometry, terrain/enemy hit detection and drawing."""
+
 import math
 import random
 
@@ -5,11 +7,15 @@ import pygame
 
 
 def init():
+    """Placeholder; impact images are loaded in `player.init()`."""
     pass  # impact images are loaded in aplayer.init() and scaled in Player.__init__
 
 
 class Laser:
+    """A beam fired from the player that digs terrain and damages enemies."""
+
     def __init__(self):
+        """Create an inactive laser with default state."""
         self.angle = 0
         self.length = 0
         self.start_x = 0
@@ -31,6 +37,7 @@ class Laser:
         self._step = 1
 
     def get_laser_points(self, n_points):
+        """Return the wavy sample points along the beam used for drawing."""
         n_points = max(3, 1 + round(self.length / 40))
         spacing = self.length / (n_points - 1)
 
@@ -44,6 +51,10 @@ class Laser:
         return points
 
     def get_length(self, terrain, angle):
+        """Ray-march from the laser start along `angle` and return the beam length.
+
+        Also records the hitboxes, collisions and target hit along the way.
+        """
         self.hitboxes = []
         self.collision = []
         self.laser_target = None
@@ -105,10 +116,11 @@ class Laser:
             self.hitboxes.append((wx, wy))
             distance += step
 
-        self.collision = ([(wx, wy), None])
+        self.collision = [(wx, wy), None]
         return distance + step / 2
 
     def update_laser(self, terrain, start_x, start_y, angle, length=None, laser_cooldown=None):
+        """Reposition the laser and recompute its length against `terrain`."""
         self.start_x, self.start_y = start_x, start_y
         self.angle = angle
         self.length = self.get_length(terrain, angle)
@@ -119,6 +131,7 @@ class Laser:
         return self.laser_target is self.previous_target and self.laser_target is not None
 
     def tick(self, frame_length):
+        """Advance the laser's animation and damage timers by `frame_length` ms."""
         self.sin_wave_offset += frame_length / 100
         self.timer -= frame_length
         self.damage_frame = False
@@ -130,6 +143,7 @@ class Laser:
             self.previous_target = self.laser_target
 
     def draw(self, surface, frame, color, hitboxes=False, offset_x=0, offset_y=0):
+        """Draw the beam in `color` onto `surface` for the camera `frame`."""
         left, top, zoom = frame
         if hitboxes:
             for wx, wy in self.hitboxes:

@@ -1,8 +1,10 @@
+"""Vine elements: simulated ropes that sway when pushed."""
+
 import math
 
 import pygame
 
-import scripts.elements.elements as elements
+import scripts.environment.elements.elements as elements
 
 # Prototype rendering: no texture at all, just a poly-line traced through a
 # simulated rope -- see Vine.tick/draw_front. Cheap to build, cheap to
@@ -68,12 +70,14 @@ def init():
     # module docstring). Kept as a real function (not deleted) so
     # World.__init__'s init list doesn't need special-casing, and so a
     # texture-based rendering pass can slot back in here later.
+    """Nothing to load; vines are drawn procedurally."""
     pass
 
 
 def prewarm_cache(default_zooms, loading_screen=None):
     # nothing to prewarm -- see init(). Reports done immediately so the
     # loading bar doesn't wait on a step that has no work left in it.
+    """Report immediately that there is no image cache to prewarm."""
     if loading_screen is not None:
         loading_screen.put(1.0, "Vines need no image cache")
 
@@ -96,6 +100,7 @@ class Vine(elements.Element):
     SPAWN_SIDE = "top"  # rooted in the ceiling, hangs down into the pocket below it
 
     def __init__(self, default_zooms, x, y, size=DEFAULT_SIZE, slack_factor=DEFAULT_SLACK_FACTOR):
+        """Create a vine hanging from its anchor with the given `size` and slack."""
         anchor_left, anchor_top, anchor_width, anchor_height = self._anchor_geometry(size, slack_factor)
         # footprint height is only a rough estimate of how deep the rope
         # can sag, for registration/anchoring purposes -- the physics below
@@ -126,14 +131,17 @@ class Vine(elements.Element):
 
     @staticmethod
     def _anchor_geometry(size, slack_factor):
+        """Return the anchor rect `(left, top, width, height)` for a vine."""
         return (0, size * ANCHOR_TOP_FRAC, size, (size * slack_factor / 2) * ANCHOR_HEIGHT_FRAC)
 
     @classmethod
     def get_placement_geometry(cls, size=DEFAULT_SIZE, slack_factor=DEFAULT_SLACK_FACTOR):
+        """Return footprint and anchor geometry used to test a placement."""
         anchor_left, anchor_top, anchor_width, anchor_height = cls._anchor_geometry(size, slack_factor)
         return size, size * slack_factor / 2, anchor_left, anchor_top, anchor_width, anchor_height
 
     def _satisfy_constraint(self, i, j):
+        """Pull points `i` and `j` toward their rest distance."""
         p1, p2 = self.points[i], self.points[j]
         dx, dy = p2[0] - p1[0], p2[1] - p1[1]
         d = math.hypot(dx, dy)
@@ -150,6 +158,7 @@ class Vine(elements.Element):
         p2[1] -= dy * diff * move2
 
     def tick(self, frame_length, _terrain, player, enemies):
+        """Simulate the rope for one frame, pushed by the player and `enemies`."""
         pushers = [(player.x, player.y)] + [(enemy.x, enemy.y) for enemy in enemies]
         knockbacks = _terrain.knockback_circles
 
@@ -185,6 +194,7 @@ class Vine(elements.Element):
                 self._satisfy_constraint(i, i + 1)
 
     def draw_front(self, surface, frame, offset_x=0, offset_y=0):
+        """Draw the vine as a poly-line through its simulated points."""
         cam_x, cam_y, zoom = frame
         screen_points = [(((wx - cam_x) * zoom + offset_x), ((wy - cam_y) * zoom + offset_y)) for wx, wy in self.points]
         pygame.draw.lines(surface, LINE_COLOR, False, screen_points, max(1, round(LINE_WIDTH * zoom)))

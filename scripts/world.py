@@ -1,29 +1,44 @@
+"""The `World`: owns terrain, player, enemies and effects, and renders a frame."""
+
 # imports
 import math
 import random
 
 import pygame
 
-import scripts.cells as cells
-import scripts.elements.spike as spike
-import scripts.elements.vine as vine
-import scripts.enemies._enemy as enemies
-import scripts.enemies._enemy_handling as enemy_handling
-import scripts.laser as laser
-import scripts.lighting as lighting
-import scripts.loading_screen as loading_screen
-import scripts.nest as nest
-import scripts.particles as particles
-import scripts.player as player
-import scripts.terrain as terrain
-import scripts.UI.charge_display as charge_display
-import scripts.UI.interaction_display as interaction_display
-from scripts.global_assets import get_asset
-from scripts.util import dist, frame_random, rotate_and_get_offset
+import scripts.entities.enemies._enemy as enemies
+import scripts.entities.enemies._enemy_handling as enemy_handling
+import scripts.entities.laser as laser
+import scripts.entities.nest as nest
+import scripts.entities.player as player
+import scripts.environment.cells as cells
+import scripts.environment.elements.spike as spike
+import scripts.environment.elements.vine as vine
+import scripts.environment.foreground_elements as foreground_elements
+import scripts.environment.terrain as terrain
+import scripts.rendering.lighting as lighting
+import scripts.rendering.loading_screen as loading_screen
+import scripts.rendering.particles as particles
+import scripts.ui.charge_display as charge_display
+import scripts.ui.interaction_display as interaction_display
+from scripts.core.global_assets import get_asset
+from scripts.core.util import dist, frame_random, rotate_and_get_offset
 
 
 class World:
+    """Top-level game state that ticks all systems and draws the scene."""
+
     def __init__(self, world_width, world_height, loading_screen: loading_screen.LoadingScreen, default_zooms=(0.1, 2), developing_mode=False, profiler=None):
+        """Build terrain, player and effects for a world of the given size.
+
+        Args:
+            world_width: World width in pixels.
+            world_height: World height in pixels.
+            loading_screen: Receives progress updates during construction.
+            default_zooms: Zoom levels for which images are pre-scaled.
+            developing_mode: Enable developer shortcuts.
+            profiler: Optional profiler to wrap expensive sections.
+        """
         self.world_width = world_width
         self.world_height = world_height
         self.default_zooms = default_zooms
@@ -36,7 +51,7 @@ class World:
         # racing through cheap steps and stalling on expensive ones.
         init_loading_screen, objects_loading_screen, generate_loading_screen = loading_screen.subsections(0, 0.05, 0.45)
 
-        inits = [lighting.init, cells.init, enemies.init, nest.init, spike.init, vine.init, particles.init, terrain.init, player.init, laser.init, interaction_display.init, charge_display.init]
+        inits = [lighting.init, cells.init, enemies.init, nest.init, spike.init, vine.init, particles.init, terrain.init, player.init, laser.init, interaction_display.init, charge_display.init, foreground_elements.init]
 
         for i, init in enumerate(inits):
             init_loading_screen.put((i + 1) / len(inits), f"{init.__module__}.{init.__name__}()")
@@ -102,6 +117,7 @@ class World:
             loading_screen.put(1, "Starting area ready")
 
     def _get_world_layer(self, real_window_size):
+        """Return the cached world layer surface, recreating it if the size changed."""
         if self._world_layer is None or self._world_layer_size != real_window_size:
             self._world_layer = pygame.Surface(real_window_size)
             self._world_layer_size = real_window_size
@@ -110,21 +126,34 @@ class World:
 
     def add_air_pocket(self, x, y, radius):
         # player-mined pockets go into the layer the player is currently in
+        """Carve an air pocket of `radius` at `(x, y)` in the player's layer."""
         layer_index = self.terrain._layer_for_y(self.player.y)
         self.terrain.add_air_pocket(x, y, radius, layer_index=layer_index, player_made=True)
 
     def heal_nests(self):
+        """Restore every nest to full health (developer helper)."""
         for n in self.terrain.nests:
             if n.health > 0:
                 n.health = n.max_health
                 n.stage = 0
 
     def remove_enemies(self):
+        """Remove all enemies from the world (developer helper)."""
         for n in self.terrain.nests:
             n.enemies.clear()
         self.terrain.enemies = []
 
     def tick(self, fps, window_size, frame, mouse_pos, keys_down, events):
+        """Advance the whole world one frame.
+
+        Args:
+            fps: Current frames per second.
+            window_size: Window size in pixels.
+            frame: Camera `(left, top, zoom)`.
+            mouse_pos: Mouse position in screen space.
+            keys_down: Currently pressed keys.
+            events: pygame events from this frame.
+        """
         left, top, zoom = frame
         frame_length = 1000 / fps
         width, height = window_size[0] / zoom, window_size[1] / zoom
@@ -133,6 +162,8 @@ class World:
         # update world gen
         self.terrain.update_streaming(self.player.x, self.player.y)
         self.terrain.evict_far_chunks(self.player.x, self.player.y)
+
+        foreground_elements.tick(frame_length, window_size, frame)
 
         self.terrain.new_knockback_circles = []
         self.terrain.new_player_damage_circles = []
@@ -225,11 +256,13 @@ class World:
         return False
 
     def draw_vertical_gradient(self, layer, window_size):
+        """Draw the depth-based vertical gradient onto `layer`."""
         if not self.gradient_vertical or self.gradient_vertical.get_size() != window_size:
             self.gradient_vertical = pygame.transform.smoothscale(self.gradient_vertical_raw, window_size)
         layer.blit(self.gradient_vertical, (0, 0))
 
     def draw_background(self, layer, window_size, frame, kind_visibility=False):
+        """Draw the parallax background onto `layer`."""
         left, top, zoom = frame
         x = (-left * 1 * zoom) % self.bg_size_1 / 2 - self.bg_size_1 / 2
         y = (-top * 1 * zoom) % self.bg_size_1 / 2 - self.bg_size_1 / 2
@@ -240,6 +273,7 @@ class World:
         layer.blit(self.background_2, (x, y))
 
     def draw_world(self, window, window_size, frame, hitboxes=False, kind_visibility=False, real_window_size=None, offset_x=0, offset_y=0, tilt=0, crosshair=False):
+        """Draw the full world (terrain, entities, lighting, effects) onto `window`."""
         if real_window_size is None:
             real_window_size = window_size
 
@@ -308,6 +342,15 @@ class World:
         self.terrain.draw_structures_front(window_size, layer, frame, hitboxes=hitboxes, offset_x=offset_x, offset_y=offset_y)
 
         self.terrain.draw_terrain(window_size, layer, frame, hitboxes=hitboxes, real_window_size=real_window_size, offset_x=offset_x, offset_y=offset_y)
+
+        # foreground_elements no longer draws onto any pygame Surface at all
+        # -- releaseTheLight.py builds a plain draw list from its
+        # get_draw_list() each frame and gl_present.render_foreground_
+        # elements() rasterizes it straight into its own GPU FBO, which
+        # present() then blends on top of the finished scene with a
+        # thick-gradient clear zone cut around the player/laser. Only
+        # foreground_elements.tick() (state update, not drawing) still runs
+        # from World.tick.
 
         time = pygame.time.get_ticks()
         self.terrain.draw_health_bars(window_size, layer, frame, time, offset_x=offset_x, offset_y=offset_y)

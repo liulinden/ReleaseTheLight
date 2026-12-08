@@ -5,14 +5,15 @@ import random
 
 import pygame
 
-import scripts.gl_present as gl_present
-import scripts.loading_screen as loading_screen
+import scripts.environment.foreground_elements as foreground_elements
+import scripts.rendering.gl_present as gl_present
+import scripts.rendering.loading_screen as loading_screen
 import scripts.world as world
 from config import CHUNK_SIZE
-from scripts.global_assets import load_assets
-from scripts.UI.charge_display import ChargeDisplay
+from scripts.core.global_assets import load_assets
+from scripts.ui.charge_display import ChargeDisplay
 
-# from scripts.UI.minimap import Minimap
+# from scripts.ui.minimap import Minimap
 
 profile = cProfile.Profile()
 
@@ -33,7 +34,7 @@ class Game:
         # constants
         self.fps = fps
         if dev_mode:
-            self.DEFAULT_ZOOMS = [0.1, 1, 2.5] # must include 1
+            self.DEFAULT_ZOOMS = [0.1, 1, 2.5]  # must include 1
         else:
             self.DEFAULT_ZOOMS = [1, 1.8]
         # self.HITBOX_ZOOM=0.2 -- add later
@@ -49,7 +50,7 @@ class Game:
 
         self.cam_scroll_x_active = False
         self.cam_scroll_y_active = False
-        self.cam_focus = "neutral" #left, right, neutral, laser
+        self.cam_focus = "neutral"  # left, right, neutral, laser
 
         # set up variables
         self.mode = "play"
@@ -78,10 +79,14 @@ class Game:
         self.render_surface = pygame.Surface(window.get_size()).convert()
         # UI (charge_display, flash overlay, debug rect, fps text) draws
         # onto this SEPARATE, transparent surface instead of render_surface
-        # -- gl_present.present() alpha-blends it on TOP of the foreground/
-        # thick-gradient-multiplied + bloomed scene, so UI never gets
-        # darkened by an effect that's meant to apply only to the world.
+        # -- gl_present.present() alpha-blends it on TOP of the foreground-
+        # elements + bloomed scene, so UI never gets affected by an effect
+        # that's meant to apply only to the world.
         self.ui_surface = pygame.Surface(window.get_size(), pygame.SRCALPHA).convert_alpha()
+        # scripts/environment/foreground_elements.py's screen-edge silhouettes are
+        # rendered entirely on the GPU (see gl_present.render_foreground_
+        # elements) -- there's no CPU Surface for them at all anymore, just
+        # a plain draw-list built fresh each frame in run() below.
 
     def coords_window_to_world(self, coords: list[int]):
         return self.cam_x + (coords[0] - self.offset_x) / self.zoom, self.cam_y + (coords[1] - self.offset_y) / self.zoom
@@ -118,41 +123,51 @@ class Game:
         focus_half_w = half_win_w * 0.3
         focus_half_h = half_win_h * 0.3
         if player.laser:
-            if player.laser.collision and math.dist(player.laser.collision[0], (player.x, player.y)) > math.hypot(half_win_w,  half_win_h) * 0.2:
+            if player.laser.collision and math.dist(player.laser.collision[0], (player.x, player.y)) > math.hypot(half_win_w, half_win_h) * 0.2:
                 self.cam_focus = "laser"
         else:
             if self.cam_focus == "laser":
                 self.cam_focus = "neutral"
 
         if self.cam_focus == "laser":
-            focus_x = - math.cos(player.arm_angle) * 0.5 * half_win_w
-            focus_y = math.sin(player.arm_angle) * 0.5 * half_win_h
+            # goal_x/goal_y (below) is player_pos - focus, so to make the
+            # camera target the laser's hit point itself, focus needs to be
+            # the full player-to-collision offset: player - focus = hit.
+            # player.laser.collision can briefly be its empty-list default
+            # (see laser.py) even while cam_focus is still "laser" from a
+            # prior frame -- fall back to centering on the player alone then.
+            if player.laser.collision:
+                laser_x, laser_y = player.laser.collision[0]
+                focus_x = player_x - laser_x
+                focus_y = player_y - laser_y
+            else:
+                focus_x = 0
+                focus_y = 0
         else:
             focus_y = 0
             if player.x_speed > 0.18:
                 self.cam_focus = "right"
             elif player.x_speed < -0.18:
                 self.cam_focus = "left"
-            #else:
+            # else:
             #    if self.cam_focus != "neutral":
             #        self.cam_focus = "neutral"
             #        self.cam_scroll_x_active = False
             #    focus_x = 0
             #    focus_half_w = half_win_w * 0.5
             if self.cam_focus == "right":
-                focus_x = - half_win_w * 0.3
+                focus_x = -half_win_w * 0.3
             elif self.cam_focus == "left":
                 focus_x = half_win_w * 0.3
             else:
                 focus_x = 0
                 focus_half_w = half_win_w * 0.5
 
-
         if not (focus_x - focus_half_w < player_x - cam_center_x < focus_x + focus_half_w):
             self.cam_scroll_x_active = True
         elif old_focus != self.cam_focus:
             self.cam_scroll_x_active = False
-            #if old_focus != "laser":
+            # if old_focus != "laser":
             #    self.cam_focus = "neutral"
 
         if not (focus_y - focus_half_h < player_y - cam_center_y < focus_y + focus_half_h):
@@ -442,6 +457,13 @@ class Game:
             )
             # profile.disable()
 
+            fg_draw_list = foreground_elements.get_draw_list(
+                (self.window_width, self.window_height),
+                frame,
+                offset_x=self.offset_x,
+                offset_y=self.offset_y,
+            )
+
             if self.flash_timer > 0:
                 window_size = self.window.get_size()
                 if window_size != self._flash_surface_size:
@@ -484,21 +506,24 @@ class Game:
                 self.ui_surface.blit(text_surf, (self.window_width - 10 - text_surf.get_width(), 10))
 
             # update window -- uploads render_surface + ui_surface to the
-            # GPU, computes bloom + the foreground/thick-gradient darkening
-            # and alpha-blends the UI on top, and presents -- replacing the
-            # old plain pygame.display.flip() (see gl_present.py for why/how)
+            # GPU, renders fg_draw_list's foreground-element sprites
+            # straight into their own FBO, computes bloom + composites the
+            # foreground elements (with a thick-gradient clear zone cut
+            # around the player/laser) and alpha-blends the UI on top, and
+            # presents -- replacing the old plain pygame.display.flip()
+            # (see gl_present.py for why/how)
             laser_pos = None
             if self.game_world.player.laser and self.game_world.player.laser.collision:
                 laser_pos = self.game_world.player.laser.collision[0]
             gl_present.present(
                 self.render_surface,
                 self.ui_surface,
+                fg_draw_list,
                 frame,
                 (self.offset_x, self.offset_y),
                 (self.game_world.player.x, self.game_world.player.y),
                 laser_pos,
                 self.kind_visibility,
-                self.game_world.foreground_alpha,
                 self.game_world.ambient_tint_int,
             )
 

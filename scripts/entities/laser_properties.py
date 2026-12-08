@@ -1,8 +1,12 @@
+"""Laser stat computation from the player's charges."""
+
 from dataclasses import dataclass, fields
 
 
 @dataclass
 class LaserAttributes:
+    """Laser stats (range, damage, knockback, explosion, cooldown, multipliers)."""
+
     distance: int
     base_dmg: float
     base_kb: float
@@ -31,7 +35,7 @@ boost_thresholds = {"white": [180 / 500, 400 / 500], "blue": [120 / 500], "red":
 
 
 def set_laser_attributes(attributes: LaserAttributes, charges, filter, max_charge=500):
-
+    """Update `attributes` in place from the player's `charges` and filter."""
     for color in attributes.passed_thresholds:
         n_passed = 0
         charge = charges[color] / max_charge
@@ -72,6 +76,7 @@ def set_laser_attributes(attributes: LaserAttributes, charges, filter, max_charg
 
 
 def get_laser_dmg(attributes: LaserAttributes, first_hit: bool, ramps: int):
+    """Return laser damage for a tick, accounting for first hit and ramp-ups."""
     if first_hit:
         return attributes.base_dmg * attributes.first_hit_dmg_multiplier
     else:
@@ -80,6 +85,7 @@ def get_laser_dmg(attributes: LaserAttributes, first_hit: bool, ramps: int):
 
 
 def get_laser_kb(attributes: LaserAttributes, first_hit: bool, ramps: int):
+    """Return laser knockback for a tick, accounting for first hit."""
     if first_hit:
         return attributes.base_kb * attributes.first_hit_kb_multiplier
     else:
@@ -88,6 +94,7 @@ def get_laser_kb(attributes: LaserAttributes, first_hit: bool, ramps: int):
 
 
 def get_laser_expl(attributes: LaserAttributes, first_hit: bool, ramps: int):
+    """Return laser explosion strength for a tick, accounting for first hit."""
     if first_hit:
         return attributes.base_xpl * attributes.first_hit_xpl_multiplier
     else:
